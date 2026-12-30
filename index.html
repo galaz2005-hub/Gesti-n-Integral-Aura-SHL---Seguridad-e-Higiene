@@ -2210,12 +2210,12 @@
           const img = new Image();
           img.onload = function() {
             const canvas = document.createElement('canvas');
-            const maxDim = 900;
+            const maxDim = 600;
             const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
             canvas.width = Math.round(img.width * scale);
             canvas.height = Math.round(img.height * scale);
             canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.80);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.45);
             fotosVisita.push({ dataUrl, w: canvas.width, h: canvas.height });
             cargadas++;
             if (cargadas === files.length) {
@@ -3551,14 +3551,14 @@
           const img = new Image();
           img.onload = function() {
             const canvas = document.createElement('canvas');
-            const maxW = 1400;
+            const maxW = 700;
             const scale = Math.min(1, maxW / img.width);
             canvas.width = img.width * scale;
             canvas.height = img.height * scale;
             canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
             planosEvacuacion.push({
               titulo: file.name.replace(/\.[^/.]+$/, "") || `Plano Sector ${planosEvacuacion.length + 1}`,
-              dataUrl: canvas.toDataURL('image/jpeg', 0.85),
+              dataUrl: canvas.toDataURL('image/jpeg', 0.50),
               width: canvas.width,
               height: canvas.height
             });
