@@ -5245,46 +5245,62 @@ ${n.resumen}`
     return `${reg.fecha || "0"}_${(reg.fileName || reg.titulo || "doc").replace(/[^a-zA-Z0-9]/g, "_")}`;
   }
 
+  let __subiendoDocs = false;
+  const __docsRecienBajados = new Set();
+
   async function subirDocsAFirestore() {
     if (typeof abrirDBDocs !== "function" || typeof STORE_DOCS === "undefined") return;
+    if (__subiendoDocs) return;
+    __subiendoDocs = true;
     try {
       const borrados = obtenerBorradosLocal();
       const idb = await abrirDBDocs();
       const tx = idb.transaction(STORE_DOCS, "readonly");
       const req = tx.objectStore(STORE_DOCS).getAll();
       req.onsuccess = async () => {
-        const docs = req.result || [];
-        for (const reg of docs) {
-          if (!reg.fileBlob) continue;
-          if (reg.fileSize > 700000) {
-            console.warn(`⚠️ PDF muy pesado para Firestore (>700KB), solo guardado en este dispositivo: ${reg.fileName} (${Math.round(reg.fileSize / 1024)} KB)`);
-            if (typeof mostrarToast === "function") {
-              mostrarToast(`PDF muy pesado (${Math.round(reg.fileSize / 1024)} KB): guardado solo en este equipo`);
-          }
-          continue;
-     }
-          const docId = generarIdDoc(reg);
-          // No volver a subir si está en la lista de borrados
-          if (borrados.has(docId)) continue;
+        try {
+          const docs = req.result || [];
+          const vistos = new Set();
 
-          const base64 = await blobABase64(reg.fileBlob);
-          await setDoc(doc(docsColRef, docId), {
-            tipo: reg.tipo || "ARCHIVO",
-            categoria: reg.categoria || "Informe PDF Generado",
-            cliente: reg.cliente || "General / Estudio",
-            titulo: reg.titulo || "",
-            url: reg.url || "",
-            fileName: reg.fileName || "",
-            fileSize: reg.fileSize || 0,
-            mimeType: reg.mimeType || "application/pdf",
-            fecha: reg.fecha || "",
-            obs: reg.obs || "",
-            fileBase64: base64
-          }, { merge: true });
+          for (const reg of docs) {
+            if (!reg.fileBlob) continue;
+            if (reg.fileSize > 700000) {
+              console.warn(`⚠️ PDF muy pesado para Firestore (>700KB), solo guardado en este dispositivo: ${reg.fileName} (${Math.round(reg.fileSize / 1024)} KB)`);
+              if (typeof mostrarToast === "function") {
+                mostrarToast(`PDF muy pesado (${Math.round(reg.fileSize / 1024)} KB): guardado solo en este equipo`);
+              }
+              continue;
+            }
+            const docId = generarIdDoc(reg);
+            if (!docId || vistos.has(docId) || __docsRecienBajados.has(docId)) continue;
+            if (borrados.has(docId)) continue;
+            vistos.add(docId);
+
+            const base64 = await blobABase64(reg.fileBlob);
+            await setDoc(doc(docsColRef, docId), {
+              tipo: reg.tipo || "ARCHIVO",
+              categoria: reg.categoria || "Informe PDF Generado",
+              cliente: reg.cliente || "General / Estudio",
+              titulo: reg.titulo || "",
+              url: reg.url || "",
+              fileName: reg.fileName || "",
+              fileSize: reg.fileSize || 0,
+              mimeType: reg.mimeType || "application/pdf",
+              fecha: reg.fecha || "",
+              obs: reg.obs || "",
+              fileBase64: base64
+            }, { merge: true });
+          }
+          console.log("✅ Repositorio Docs sincronizado con Firestore");
+        } finally {
+          __subiendoDocs = false;
         }
-        console.log("✅ Repositorio Docs sincronizado con Firestore");
+      };
+      req.onerror = () => {
+        __subiendoDocs = false;
       };
     } catch (err) {
+      __subiendoDocs = false;
       console.warn("Error al subir Repositorio Docs:", err);
     }
   }
@@ -5352,6 +5368,9 @@ ${n.resumen}`
           if (borrados.has(change.doc.id) || idsLocales.has(change.doc.id)) continue;
           const d = change.doc.data();
           if (!d.fileBase64) continue;
+
+          __docsRecienBajados.add(change.doc.id);
+          setTimeout(() => __docsRecienBajados.delete(change.doc.id), 5000);
 
           const nuevoReg = {
             tipo: d.tipo || "ARCHIVO",
