@@ -5192,15 +5192,8 @@ ${n.resumen}`
   onSnapshot(borradosRef, async (snapshot) => {
     if (!snapshot.exists()) return;
     const idsRemotos = snapshot.data().ids || [];
-    const borrados = obtenerBorradosLocal();
-    let agrego = false;
-    idsRemotos.forEach(id => {
-      if (!borrados.has(id)) {
-        borrados.add(id);
-        agrego = true;
-      }
-    });
-    if (agrego) guardarBorradosLocal(borrados);
+    const borrados = new Set(idsRemotos);
+    guardarBorradosLocal(borrados);
 
     // Purgar de IndexedDB cualquier doc local que figure en la lista de borrados
     if (typeof abrirDBDocs === "function" && typeof STORE_DOCS !== "undefined") {
