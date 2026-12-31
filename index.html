@@ -5077,10 +5077,19 @@ ${n.resumen}`
       setTimeout(actualizarDesplegablesEmpresasRepo, 300);
     });
   </script>
-<!-- === SINCRONIZACIÓN AUTOMÁTICA FIREBASE FIRESTORE (100% GRATIS + REPOSITORIO DOCS + BORRADO) === -->
+<!-- === SINCRONIZACIÓN AUTOMÁTICA FIREBASE FIRESTORE (CORREGIDA + LISTA DE BORRADOS) === -->
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-  import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+  import {
+    getFirestore,
+    doc,
+    setDoc,
+    deleteDoc,
+    deleteField,
+    onSnapshot,
+    collection,
+    arrayUnion
+  } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyBSUljkTMVblhIJ3_iFMqTJrC3UpmLka_M",
@@ -5094,18 +5103,35 @@ ${n.resumen}`
   const app = initializeApp(firebaseConfig);
   const db = getFirestore(app);
   const docRef = doc(db, "hys_sync", "datos_principales");
+  const borradosRef = doc(db, "hys_sync", "docs_borrados");
   const docsColRef = collection(db, "hys_docs");
 
   let sincronizandoDesdeNube = false;
   let timerSubida = null;
 
-  // --- 1. SINCRONIZAR LOCALSTORAGE (Visitas, Clientes, IPER, Vencimientos, etc.) ---
+  // --- LISTA LOCAL DE BORRADOS (TOMBSTONES) ---
+  const KEY_BORRADOS = "hys_docs_borrados_ids";
+  function obtenerBorradosLocal() {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(KEY_BORRADOS) || "[]"));
+    } catch {
+      return new Set();
+    }
+  }
+  function guardarBorradosLocal(setIds) {
+    sincronizandoDesdeNube = true;
+    originalSetItem.call(localStorage, KEY_BORRADOS, JSON.stringify([...setIds]));
+    sincronizandoDesdeNube = false;
+  }
+
+  // --- 1. SINCRONIZAR LOCALSTORAGE ---
   async function subirAFirestore() {
     if (sincronizandoDesdeNube) return;
     try {
       const payload = {};
       for (let i = 0; i < localStorage.length; i++) {
         const clave = localStorage.key(i);
+        if (clave === KEY_BORRADOS) continue;
         const valor = localStorage.getItem(clave);
         if (valor && valor.length < 900000) {
           payload[clave] = valor;
@@ -5122,9 +5148,18 @@ ${n.resumen}`
   const originalSetItem = localStorage.setItem;
   localStorage.setItem = function (key, value) {
     originalSetItem.apply(this, arguments);
-    if (!sincronizandoDesdeNube) {
+    if (!sincronizandoDesdeNube && key !== KEY_BORRADOS) {
       clearTimeout(timerSubida);
       timerSubida = setTimeout(subirAFirestore, 1500);
+    }
+  };
+
+  const originalRemoveItem = localStorage.removeItem;
+  localStorage.removeItem = function (key) {
+    originalRemoveItem.apply(this, arguments);
+    if (!sincronizandoDesdeNube && key !== KEY_BORRADOS) {
+      setDoc(docRef, { [key]: deleteField(), _ultimaActualizacion: Date.now() }, { merge: true })
+        .catch(err => console.warn("Error al borrar clave en Firestore:", err));
     }
   };
 
@@ -5135,7 +5170,7 @@ ${n.resumen}`
 
     sincronizandoDesdeNube = true;
     for (const [clave, valor] of Object.entries(data)) {
-      if (clave === "_ultimaActualizacion") continue;
+      if (clave === "_ultimaActualizacion" || clave === KEY_BORRADOS) continue;
       if (localStorage.getItem(clave) !== valor) {
         originalSetItem.call(localStorage, clave, valor);
         huboCambios = true;
@@ -5145,11 +5180,47 @@ ${n.resumen}`
 
     if (huboCambios) {
       console.log("🔄 Datos actualizados desde la nube");
-      // location.reload();
     }
   });
 
-  // --- 2. SINCRONIZAR REPOSITORIO DOCS (IndexedDB <-> Firestore hys_docs) ---
+  // Escuchar lista compartida de PDFs borrados
+  onSnapshot(borradosRef, async (snapshot) => {
+    if (!snapshot.exists()) return;
+    const idsRemotos = snapshot.data().ids || [];
+    const borrados = obtenerBorradosLocal();
+    let agrego = false;
+    idsRemotos.forEach(id => {
+      if (!borrados.has(id)) {
+        borrados.add(id);
+        agrego = true;
+      }
+    });
+    if (agrego) guardarBorradosLocal(borrados);
+
+    // Purgar de IndexedDB cualquier doc local que figure en la lista de borrados
+    if (typeof abrirDBDocs === "function" && typeof STORE_DOCS !== "undefined") {
+      const idb = await abrirDBDocs();
+      const txRead = idb.transaction(STORE_DOCS, "readonly");
+      const req = txRead.objectStore(STORE_DOCS).getAll();
+      req.onsuccess = () => {
+        const locales = req.result || [];
+        let borroAlguno = false;
+        locales.forEach(r => {
+          const docId = generarIdDoc(r);
+          if (borrados.has(docId) && r.id !== undefined) {
+            const txDel = idb.transaction(STORE_DOCS, "readwrite");
+            originalDelete.call(txDel.objectStore(STORE_DOCS), r.id);
+            borroAlguno = true;
+          }
+        });
+        if (borroAlguno && typeof cargarDocumentosDesdeDB === "function") {
+          setTimeout(() => cargarDocumentosDesdeDB(), 300);
+        }
+      };
+    }
+  });
+
+  // --- 2. SINCRONIZAR REPOSITORIO DOCS ---
   function blobABase64(blob) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -5175,6 +5246,7 @@ ${n.resumen}`
   async function subirDocsAFirestore() {
     if (typeof abrirDBDocs !== "function" || typeof STORE_DOCS === "undefined") return;
     try {
+      const borrados = obtenerBorradosLocal();
       const idb = await abrirDBDocs();
       const tx = idb.transaction(STORE_DOCS, "readonly");
       const req = tx.objectStore(STORE_DOCS).getAll();
@@ -5183,6 +5255,9 @@ ${n.resumen}`
         for (const reg of docs) {
           if (!reg.fileBlob || reg.fileSize > 700000) continue;
           const docId = generarIdDoc(reg);
+          // No volver a subir si está en la lista de borrados
+          if (borrados.has(docId)) continue;
+
           const base64 = await blobABase64(reg.fileBlob);
           await setDoc(doc(docsColRef, docId), {
             tipo: reg.tipo || "ARCHIVO",
@@ -5205,22 +5280,34 @@ ${n.resumen}`
     }
   }
 
-  // Interceptar el borrado en IndexedDB para borrar también en Firestore
+  // Interceptar borrado en IndexedDB: PRIMERO lee el registro, DESPUÉS lo borra
   const originalDelete = IDBObjectStore.prototype.delete;
   IDBObjectStore.prototype.delete = function (key) {
     if (typeof STORE_DOCS !== "undefined" && this.name === STORE_DOCS) {
+      const store = this;
       try {
-        const getReq = this.get(key);
+        const getReq = store.get(key);
         getReq.onsuccess = async () => {
           const reg = getReq.result;
           if (reg) {
             const docId = generarIdDoc(reg);
-            await deleteDoc(doc(docsColRef, docId));
-            console.log("🗑️ PDF eliminado también de Firestore:", docId);
+            const borrados = obtenerBorradosLocal();
+            borrados.add(docId);
+            guardarBorradosLocal(borrados);
+            try {
+              await deleteDoc(doc(docsColRef, docId));
+              await setDoc(borradosRef, { ids: arrayUnion(docId) }, { merge: true });
+              console.log("🗑️ PDF eliminado y agregado a lista de borrados:", docId);
+            } catch (err) {
+              console.warn("No se pudo registrar el borrado en Firestore:", err);
+            }
           }
+          originalDelete.call(store, key);
         };
+        getReq.onerror = () => originalDelete.call(store, key);
+        return getReq;
       } catch (err) {
-        console.warn("No se pudo borrar de Firestore:", err);
+        console.warn("Error al interceptar borrado:", err);
       }
     }
     return originalDelete.apply(this, arguments);
@@ -5239,9 +5326,10 @@ ${n.resumen}`
     }, 2000);
   });
 
-  // Escuchar altas, cambios y BORRADOS que lleguen desde otro dispositivo
+  // Escuchar altas, cambios y borrados en Firestore
   onSnapshot(docsColRef, async (snapshot) => {
     if (typeof abrirDBDocs !== "function" || typeof STORE_DOCS === "undefined") return;
+    const borrados = obtenerBorradosLocal();
     const idb = await abrirDBDocs();
     const txRead = idb.transaction(STORE_DOCS, "readonly");
     const req = txRead.objectStore(STORE_DOCS).getAll();
@@ -5252,8 +5340,9 @@ ${n.resumen}`
 
       for (const change of snapshot.docChanges()) {
         if (change.type === "added" || change.type === "modified") {
+          if (borrados.has(change.doc.id) || idsLocales.has(change.doc.id)) continue;
           const d = change.doc.data();
-          if (!d.fileBase64 || idsLocales.has(change.doc.id)) continue;
+          if (!d.fileBase64) continue;
 
           const nuevoReg = {
             tipo: d.tipo || "ARCHIVO",
