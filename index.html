@@ -1622,9 +1622,9 @@
           const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
           canvas.width = img.width * scale;
           canvas.height = img.height * scale;
-          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-          logoConsultoraBase64 = canvas.toDataURL('image/png');
-          logoConsultoraFormat = 'PNG';
+          const ctx = canvas.getContext('2d'); ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          logoConsultoraBase64 = canvas.toDataURL('image/jpeg', 0.6);
+          logoConsultoraFormat = 'JPEG';
           localStorage.setItem('hys_logo_consultora', logoConsultoraBase64);
           localStorage.setItem('hys_logo_format', logoConsultoraFormat);
           actualizarVistaLogo();
