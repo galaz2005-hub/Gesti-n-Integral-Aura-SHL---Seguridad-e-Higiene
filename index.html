@@ -2614,7 +2614,7 @@
       document.getElementById('res-rf').innerText = r.rf;
     }
 
-    function generarPDFCargaFuego() {
+    function generarPDFCargaFuego(descargar = true) {
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF('p', 'mm', 'a4');
       const perf = getPerfil();
@@ -2707,10 +2707,14 @@
       doc.setTextColor(100, 116, 139);
       doc.text('Profesional Responsable de Higiene y Seguridad en el Trabajo', 105, fy + 9.5, { align: 'center' });
 
-      aplicarPieDePaginaEjecutivo(doc, 210, 297);
+    aplicarPieDePaginaEjecutivo(doc, 210, 297);
       autoGuardarPDFGeneradoEnRepo(doc, `Carga_de_Fuego_${sec.replace(/\s+/g, '_')}.pdf`, 'Carga de Fuego', document.getElementById('cf-empresa')?.value || sec, `Carga de Fuego - ${sec}`);
-      doc.save(`Carga_de_Fuego_${sec.replace(/\s+/g, '_')}.pdf`);
-      mostrarToast('Memoria PDF de Carga de Fuego generada');
+      if (descargar) {
+        doc.save(`Carga_de_Fuego_${sec.replace(/\s+/g, '_')}.pdf`);
+        mostrarToast('Memoria PDF de Carga de Fuego generada');
+      } else {
+        mostrarToast('Carga de Fuego guardada en el Repositorio');
+      }
     }
 
     renderTablaFuego();
@@ -5238,7 +5242,9 @@ ${n.resumen}`
   }
 
   function generarIdDoc(reg) {
-    return `${reg.fecha || "0"}_${(reg.fileName || reg.titulo || "doc").replace(/[^a-zA-Z0-9]/g, "_")}`;
+    const base = `${reg.fecha || "0"}_${(reg.fileName || reg.titulo || "doc").replace(/[^a-zA-Z0-9]/g, "_")}`;
+    const sufijo = reg.id || reg.createdAt || "";
+    return sufijo ? `${base}_${String(sufijo).replace(/[^a-zA-Z0-9]/g, "")}` : base;
   }
 
   async function subirDocsAFirestore() {
@@ -5251,7 +5257,14 @@ ${n.resumen}`
       req.onsuccess = async () => {
         const docs = req.result || [];
         for (const reg of docs) {
-          if (!reg.fileBlob || reg.fileSize > 700000) continue;
+          if (!reg.fileBlob) continue;
+          if (reg.fileSize > 700000) {
+            console.warn(`⚠️ PDF muy pesado para Firestore (>700KB), solo guardado en este dispositivo: ${reg.fileName} (${Math.round(reg.fileSize / 1024)} KB)`);
+            if (typeof mostrarToast === "function") {
+              mostrarToast(`PDF muy pesado (${Math.round(reg.fileSize / 1024)} KB): guardado solo en este equipo`);
+          }
+          continue;
+     }
           const docId = generarIdDoc(reg);
           // No volver a subir si está en la lista de borrados
           if (borrados.has(docId)) continue;
