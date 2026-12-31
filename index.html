@@ -5115,8 +5115,15 @@ ${n.resumen}`
   const borradosRef = doc(db, "hys_sync", "docs_borrados");
   const docsColRef = collection(db, "hys_docs");
 
+  // Referencia nativa única (nunca pisada por interceptores)
+  const originalDelete = window.__origIDBDelete || (window.__origIDBDelete = IDBObjectStore.prototype.delete);
+
   let sincronizandoDesdeNube = false;
   let timerSubida = null;
+
+  window.__subiendoDocs = window.__subiendoDocs || false;
+  window.__bajandoDocs = window.__bajandoDocs || false;
+  window.__docsRecienBajados = window.__docsRecienBajados || new Set();
 
   // --- LISTA LOCAL DE BORRADOS (TOMBSTONES) ---
   const KEY_BORRADOS = "hys_docs_borrados_ids";
@@ -5193,34 +5200,36 @@ ${n.resumen}`
   });
 
   // Escuchar lista compartida de PDFs borrados
-  onSnapshot(borradosRef, async (snapshot) => {
-    if (!snapshot.exists()) return;
-    const idsRemotos = snapshot.data().ids || [];
-    const borrados = new Set(idsRemotos);
-    guardarBorradosLocal(borrados);
+  if (!window.__borradosSnapshotActivo) {
+    window.__borradosSnapshotActivo = true;
+    onSnapshot(borradosRef, async (snapshot) => {
+      if (!snapshot.exists()) return;
+      const idsRemotos = snapshot.data().ids || [];
+      const borrados = new Set(idsRemotos);
+      guardarBorradosLocal(borrados);
 
-    // Purgar de IndexedDB cualquier doc local que figure en la lista de borrados
-    if (typeof abrirDBDocs === "function" && typeof STORE_DOCS !== "undefined") {
-      const idb = await abrirDBDocs();
-      const txRead = idb.transaction(STORE_DOCS, "readonly");
-      const req = txRead.objectStore(STORE_DOCS).getAll();
-      req.onsuccess = () => {
-        const locales = req.result || [];
-        let borroAlguno = false;
-        locales.forEach(r => {
-          const docId = generarIdDoc(r);
-          if (borrados.has(docId) && r.id !== undefined) {
-            const txDel = idb.transaction(STORE_DOCS, "readwrite");
-            originalDelete.call(txDel.objectStore(STORE_DOCS), r.id);
-            borroAlguno = true;
+      if (typeof abrirDBDocs === "function" && typeof STORE_DOCS !== "undefined") {
+        const idb = await abrirDBDocs();
+        const txRead = idb.transaction(STORE_DOCS, "readonly");
+        const req = txRead.objectStore(STORE_DOCS).getAll();
+        req.onsuccess = () => {
+          const locales = req.result || [];
+          let borroAlguno = false;
+          for (const r of locales) {
+            const docId = generarIdDoc(r);
+            if (borrados.has(docId) && r.id !== undefined) {
+              const txDel = idb.transaction(STORE_DOCS, "readwrite");
+              originalDelete.call(txDel.objectStore(STORE_DOCS), r.id);
+              borroAlguno = true;
+            }
           }
-        });
-        if (borroAlguno && typeof cargarDocumentosDesdeDB === "function") {
-          setTimeout(() => cargarDocumentosDesdeDB(), 300);
-        }
-      };
-    }
-  });
+          if (borroAlguno && typeof cargarDocumentosDesdeDB === "function") {
+            setTimeout(() => cargarDocumentosDesdeDB(), 300);
+          }
+        };
+      }
+    });
+  }
 
   // --- 2. SINCRONIZAR REPOSITORIO DOCS ---
   function blobABase64(blob) {
@@ -5245,121 +5254,110 @@ ${n.resumen}`
     return `${reg.fecha || "0"}_${(reg.fileName || reg.titulo || "doc").replace(/[^a-zA-Z0-9]/g, "_")}`;
   }
 
-  let __subiendoDocs = false;
-  const __docsRecienBajados = new Set();
-
-  window.__subiendoDocs = window.__subiendoDocs || false;
-window.__bajandoDocs = window.__bajandoDocs || false;
-window.__docsRecienBajados = window.__docsRecienBajados || new Set();
-
-async function subirDocsAFirestore() {
-  if (typeof abrirDBDocs !== "function" || typeof STORE_DOCS === "undefined") return;
-  if (window.__bajandoDocs || window.__subiendoDocs) return;
-  window.__subiendoDocs = true;
-
-  const watchdog = setTimeout(() => {
-    window.__subiendoDocs = false;
-  }, 30000);
-
-  try {
-    const borrados = typeof obtenerBorradosLocal === "function" ? obtenerBorradosLocal() : new Set();
-    const idb = await abrirDBDocs();
-    const tx = idb.transaction(STORE_DOCS, "readonly");
-    const req = tx.objectStore(STORE_DOCS).getAll();
-
-    tx.onabort = () => {
-      clearTimeout(watchdog);
-      window.__subiendoDocs = false;
-    };
-
-    req.onsuccess = async () => {
-      try {
-        const docs = req.result || [];
-        const vistos = new Set();
-
-        for (const reg of docs) {
-          if (!reg.fileBlob) continue;
-          if (reg.fileSize > 700000) {
-            console.warn(`⚠️ PDF muy pesado para Firestore (>700KB), solo guardado en este dispositivo: ${reg.fileName} (${Math.round(reg.fileSize / 1024)} KB)`);
-            if (typeof mostrarToast === "function") {
-              mostrarToast(`PDF muy pesado (${Math.round(reg.fileSize / 1024)} KB): guardado solo en este equipo`);
-            }
-            continue;
-          }
-
-          const docId = generarIdDoc(reg);
-          if (!docId || vistos.has(docId) || window.__docsRecienBajados?.has(docId)) continue;
-          if (borrados.has(docId)) continue;
-          vistos.add(docId);
-
-          const base64 = await blobABase64(reg.fileBlob);
-          await setDoc(doc(docsColRef, docId), {
-            tipo: reg.tipo || "ARCHIVO",
-            categoria: reg.categoria || "Informe PDF Generado",
-            cliente: reg.cliente || "General / Estudio",
-            titulo: reg.titulo || "",
-            url: reg.url || "",
-            fileName: reg.fileName || "",
-            fileSize: reg.fileSize || 0,
-            mimeType: reg.mimeType || "application/pdf",
-            fecha: reg.fecha || "",
-            obs: reg.obs || "",
-            fileBase64: base64
-          }, { merge: true });
-        }
-        console.log("✅ Repositorio Docs sincronizado con Firestore");
-      } finally {
-        clearTimeout(watchdog);
-        window.__subiendoDocs = false;
-      }
-    };
-
-    req.onerror = () => {
-      clearTimeout(watchdog);
-      window.__subiendoDocs = false;
-    };
-  } catch (err) {
-    clearTimeout(watchdog);
-    window.__subiendoDocs = false;
-    console.warn("Error al subir Repositorio Docs:", err);
+  function claveCompuestaDoc(docId, fileSize) {
+    return `${docId}__${Number(fileSize) || 0}`;
   }
-}
-  // Interceptar borrado en IndexedDB: PRIMERO lee el registro, DESPUÉS lo borra
-  const originalDelete = IDBObjectStore.prototype.delete;
-  IDBObjectStore.prototype.delete = function (key) {
-    if (typeof STORE_DOCS !== "undefined" && this.name === STORE_DOCS) {
-      const store = this;
-      try {
-        const getReq = store.get(key);
-        getReq.onsuccess = async () => {
-          const reg = getReq.result;
-          if (reg) {
-            const docId = generarIdDoc(reg);
-            const borrados = obtenerBorradosLocal();
-            borrados.add(docId);
-            guardarBorradosLocal(borrados);
-            try {
-              await deleteDoc(doc(docsColRef, docId));
-              await setDoc(borradosRef, { ids: arrayUnion(docId) }, { merge: true });
-              console.log("🗑️ PDF eliminado y agregado a lista de borrados:", docId);
-            } catch (err) {
-              console.warn("No se pudo registrar el borrado en Firestore:", err);
-            }
-          }
-          originalDelete.call(store, key);
-        };
-        getReq.onerror = () => originalDelete.call(store, key);
-        return getReq;
-      } catch (err) {
-        console.warn("Error al interceptar borrado:", err);
+
+  async function subirDocsAFirestore() {
+    if (typeof abrirDBDocs !== "function" || typeof STORE_DOCS === "undefined") return;
+    if (window.__bajandoDocs || window.__subiendoDocs) return;
+    window.__subiendoDocs = true;
+
+    const watchdog = setTimeout(() => {
+      window.__subiendoDocs = false;
+    }, 30000);
+
+    try {
+      const borrados = obtenerBorradosLocal();
+      const idb = await abrirDBDocs();
+      const docs = await new Promise((resolve, reject) => {
+        const tx = idb.transaction(STORE_DOCS, "readonly");
+        const req = tx.objectStore(STORE_DOCS).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+        tx.onabort = () => reject(tx.error || new Error("tx aborted"));
+      });
+
+      const vistos = new Set();
+      for (const reg of docs) {
+        if (!reg.fileBlob) continue;
+        if (reg.fileSize > 700000) {
+          console.warn(`⚠️ PDF muy pesado para Firestore (>700KB): ${reg.fileName}`);
+          continue;
+        }
+
+        const docId = generarIdDoc(reg);
+        const comp = claveCompuestaDoc(docId, reg.fileSize);
+        if (!docId || vistos.has(comp) || window.__docsRecienBajados.has(comp)) continue;
+        if (borrados.has(docId)) continue;
+        vistos.add(comp);
+
+        const base64 = await blobABase64(reg.fileBlob);
+        await setDoc(doc(docsColRef, docId), {
+          tipo: reg.tipo || "ARCHIVO",
+          categoria: reg.categoria || "Informe PDF Generado",
+          cliente: reg.cliente || "General / Estudio",
+          titulo: reg.titulo || "",
+          url: reg.url || "",
+          fileName: reg.fileName || "",
+          fileSize: reg.fileSize || 0,
+          mimeType: reg.mimeType || "application/pdf",
+          fecha: reg.fecha || "",
+          obs: reg.obs || "",
+          fileBase64: base64
+        }, { merge: true });
       }
+      console.log("✅ Repositorio Docs sincronizado con Firestore");
+    } catch (err) {
+      console.warn("Error al subir Repositorio Docs:", err);
+    } finally {
+      clearTimeout(watchdog);
+      window.__subiendoDocs = false;
     }
-    return originalDelete.apply(this, arguments);
-  };
+  }
+
+  // Interceptar borrado en IndexedDB: borrado SINCRÓNICO primero, Firestore en background
+  if (!IDBObjectStore.prototype.__docsDeletePatched) {
+    IDBObjectStore.prototype.delete = function (key) {
+      if (typeof STORE_DOCS !== "undefined" && this.name === STORE_DOCS) {
+        const store = this;
+        try {
+          const getReq = store.get(key);
+          getReq.onsuccess = () => {
+            const reg = getReq.result;
+            originalDelete.call(store, key);
+
+            if (reg) {
+              const docId = generarIdDoc(reg);
+              const borrados = obtenerBorradosLocal();
+              borrados.add(docId);
+              guardarBorradosLocal(borrados);
+
+              Promise.allSettled([
+                deleteDoc(doc(docsColRef, docId)),
+                setDoc(borradosRef, { ids: arrayUnion(docId) }, { merge: true })
+              ]).then(() => {
+                console.log("🗑️ PDF eliminado y agregado a lista de borrados:", docId);
+              }).catch(err => {
+                console.warn("No se pudo registrar el borrado en Firestore:", err);
+              });
+            }
+          };
+          getReq.onerror = () => originalDelete.call(store, key);
+          return getReq;
+        } catch (err) {
+          console.warn("Error al interceptar borrado:", err);
+        }
+      }
+      return originalDelete.apply(this, arguments);
+    };
+    IDBObjectStore.prototype.__docsDeletePatched = true;
+  }
 
   window.addEventListener("load", () => {
     setTimeout(() => {
-      if (typeof window.autoGuardarPDFGeneradoEnRepo === "function") {
+      if (typeof window.autoGuardarPDFGeneradoEnRepo === "function" && !window.__autoGuardarPatched) {
+        window.__autoGuardarPatched = true;
         const originalAutoGuardar = window.autoGuardarPDFGeneradoEnRepo;
         window.autoGuardarPDFGeneradoEnRepo = async function (...args) {
           await originalAutoGuardar.apply(this, args);
@@ -5370,94 +5368,98 @@ async function subirDocsAFirestore() {
     }, 2000);
   });
 
- // Escuchar altas, cambios y borrados en Firestore
-  onSnapshot(docsColRef, async (snapshot) => {
-    if (typeof abrirDBDocs !== "function" || typeof STORE_DOCS === "undefined") return;
-    window.__bajandoDocs = true;
-    window.__docsRecienBajados = window.__docsRecienBajados || new Set();
+  // Único listener onSnapshot con deduplicación por clave compuesta
+  if (!window.__docsSnapshotActivo) {
+    window.__docsSnapshotActivo = true;
 
-    const watchdog = setTimeout(() => {
-      window.__bajandoDocs = false;
-    }, 15000);
+    onSnapshot(docsColRef, async (snapshot) => {
+      if (typeof abrirDBDocs !== "function" || typeof STORE_DOCS === "undefined") return;
+      if (window.__bajandoDocs || window.__subiendoDocs) return;
+      window.__bajandoDocs = true;
 
-    try {
-      const borrados = typeof obtenerBorradosLocal === "function" ? obtenerBorradosLocal() : new Set();
-      const idb = await abrirDBDocs();
-      const txRead = idb.transaction(STORE_DOCS, "readonly");
-      const req = txRead.objectStore(STORE_DOCS).getAll();
-
-      txRead.onabort = () => {
-        clearTimeout(watchdog);
+      const watchdog = setTimeout(() => {
         window.__bajandoDocs = false;
-      };
+      }, 15000);
 
-      req.onsuccess = async () => {
-        try {
-          const locales = req.result || [];
-          const idsLocales = new Set(locales.map(generarIdDoc));
-          let huboCambios = false;
+      try {
+        const borrados = obtenerBorradosLocal();
+        const idb = await abrirDBDocs();
+        const locales = await new Promise((resolve, reject) => {
+          const tx = idb.transaction(STORE_DOCS, "readonly");
+          const req = tx.objectStore(STORE_DOCS).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+          tx.onabort = () => reject(tx.error || new Error("tx aborted"));
+        });
 
-          for (const change of snapshot.docChanges()) {
-            if (change.type === "added" || change.type === "modified") {
-              if (borrados.has(change.doc.id) || idsLocales.has(change.doc.id)) continue;
-              const d = change.doc.data();
-              if (!d.fileBase64) continue;
+        const clavesLocales = new Set(
+          locales.map(r => claveCompuestaDoc(generarIdDoc(r), r.fileSize))
+        );
+        let huboCambios = false;
 
-              window.__docsRecienBajados.add(change.doc.id);
-              setTimeout(() => window.__docsRecienBajados.delete(change.doc.id), 8000);
+        for (const change of snapshot.docChanges()) {
+          if (change.type === "added" || change.type === "modified") {
+            const d = change.doc.data() || {};
+            if (!d.fileBase64) continue;
 
-              const nuevoReg = {
-                tipo: d.tipo || "ARCHIVO",
-                categoria: d.categoria || "Informe PDF Generado",
-                cliente: d.cliente || "General / Estudio",
-                titulo: d.titulo || "",
-                url: d.url || "",
-                fileName: d.fileName || "",
-                fileSize: d.fileSize || 0,
-                mimeType: d.mimeType || "application/pdf",
-                fileBlob: base64ABlob(d.fileBase64, d.mimeType),
-                fecha: d.fecha || "",
-                obs: d.obs || ""
-              };
+            const docId = change.doc.id;
+            const comp = claveCompuestaDoc(docId, d.fileSize);
+            if (borrados.has(docId) || clavesLocales.has(comp) || window.__docsRecienBajados.has(comp)) {
+              continue;
+            }
 
+            window.__docsRecienBajados.add(comp);
+            setTimeout(() => window.__docsRecienBajados.delete(comp), 8000);
+
+            const nuevoReg = {
+              tipo: d.tipo || "ARCHIVO",
+              categoria: d.categoria || "Informe PDF Generado",
+              cliente: d.cliente || "General / Estudio",
+              titulo: d.titulo || "",
+              url: d.url || "",
+              fileName: d.fileName || "",
+              fileSize: d.fileSize || 0,
+              mimeType: d.mimeType || "application/pdf",
+              fileBlob: base64ABlob(d.fileBase64, d.mimeType),
+              fecha: d.fecha || "",
+              obs: d.obs || ""
+            };
+
+            await new Promise((resolve, reject) => {
               const txWrite = idb.transaction(STORE_DOCS, "readwrite");
-              txWrite.objectStore(STORE_DOCS).add(nuevoReg);
-              idsLocales.add(change.doc.id);
+              const reqAdd = txWrite.objectStore(STORE_DOCS).add(nuevoReg);
+              reqAdd.onsuccess = () => resolve();
+              reqAdd.onerror = () => reject(reqAdd.error);
+            });
+
+            clavesLocales.add(comp);
+            huboCambios = true;
+          }
+
+          if (change.type === "removed") {
+            const localMatch = locales.find(r => generarIdDoc(r) === change.doc.id);
+            if (localMatch && localMatch.id !== undefined) {
+              const txDel = idb.transaction(STORE_DOCS, "readwrite");
+              originalDelete.call(txDel.objectStore(STORE_DOCS), localMatch.id);
               huboCambios = true;
             }
-
-            if (change.type === "removed") {
-              const localMatch = locales.find(r => generarIdDoc(r) === change.doc.id);
-              if (localMatch && localMatch.id !== undefined) {
-                const txDel = idb.transaction(STORE_DOCS, "readwrite");
-                originalDelete.call(txDel.objectStore(STORE_DOCS), localMatch.id);
-                huboCambios = true;
-              }
-            }
           }
-
-          if (huboCambios && typeof cargarDocumentosDesdeDB === "function") {
-            setTimeout(() => cargarDocumentosDesdeDB(), 500);
-            console.log("🔄 Repositorio Docs sincronizado desde la nube");
-          }
-        } finally {
-          clearTimeout(watchdog);
-          setTimeout(() => {
-            window.__bajandoDocs = false;
-          }, 1500);
         }
-      };
 
-      req.onerror = () => {
+        if (huboCambios && typeof cargarDocumentosDesdeDB === "function") {
+          setTimeout(() => cargarDocumentosDesdeDB(), 500);
+          console.log("🔄 Repositorio Docs sincronizado desde la nube");
+        }
+      } catch (err) {
+        console.warn("Error al escuchar Repositorio Docs:", err);
+      } finally {
         clearTimeout(watchdog);
-        window.__bajandoDocs = false;
-      };
-    } catch (err) {
-      clearTimeout(watchdog);
-      window.__bajandoDocs = false;
-      console.warn("Error al escuchar Repositorio Docs:", err);
-    }
-  });
+        setTimeout(() => {
+          window.__bajandoDocs = false;
+        }, 1500);
+      }
+    });
+  }
 </script>
 <!-- === FIN SINCRONIZACIÓN FIREBASE === -->
 <!-- MODAL REUTILIZABLE DE FIRMA EN PANTALLA (OPERARIOS / ASISTENTES) -->
