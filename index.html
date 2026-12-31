@@ -2294,7 +2294,7 @@
       });
       localStorage.setItem('hys_visitas', JSON.stringify(hist.slice(0, 20)));
       renderHistorialVisitas();
-      mostrarToast('Visita guardada en historial local');
+      generarPDFVisita(false);
     }
 
     function cargarDesdeHistorial(idx) {
@@ -2336,9 +2336,9 @@
     renderHistorialVisitas();
 
     // =========================================================================
-    // PDF 1: CONSTANCIA DE VISITA EJECUTIVA
+    // PDF 1: CONSTANCIA DE VISITA EJECUTIVA (CON AUTO-CARGA AL REPOSITORIO)
     // =========================================================================
-    function generarPDFVisita() {
+    function generarPDFVisita(descargar = true) {
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF('p', 'mm', 'a4');
       const perf = getPerfil();
@@ -2518,8 +2518,13 @@
       aplicarPieDePaginaEjecutivo(doc, 210, 297);
       const cleanEmp = emp.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 20);
       autoGuardarPDFGeneradoEnRepo(doc, `Constancia_Visita_${cleanEmp}_${act}.pdf`, 'Visita Técnica', emp, `Constancia de Visita ${act} - ${emp}`);
-      doc.save(`Constancia_Visita_${cleanEmp}_${act}.pdf`);
-      mostrarToast('PDF Ejecutivo de Visita generado');
+
+      if (descargar) {
+        doc.save(`Constancia_Visita_${cleanEmp}_${act}.pdf`);
+        mostrarToast('PDF Ejecutivo de Visita generado');
+      } else {
+        mostrarToast('Visita guardada y PDF cargado al Repositorio');
+      }
     }
 
     // =========================================================================
