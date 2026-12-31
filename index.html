@@ -5242,9 +5242,7 @@ ${n.resumen}`
   }
 
   function generarIdDoc(reg) {
-    const base = `${reg.fecha || "0"}_${(reg.fileName || reg.titulo || "doc").replace(/[^a-zA-Z0-9]/g, "_")}`;
-    const sufijo = reg.id || reg.createdAt || "";
-    return sufijo ? `${base}_${String(sufijo).replace(/[^a-zA-Z0-9]/g, "")}` : base;
+    return `${reg.fecha || "0"}_${(reg.fileName || reg.titulo || "doc").replace(/[^a-zA-Z0-9]/g, "_")}`;
   }
 
   async function subirDocsAFirestore() {
