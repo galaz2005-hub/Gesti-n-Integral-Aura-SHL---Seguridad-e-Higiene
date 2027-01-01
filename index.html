@@ -5090,8 +5090,7 @@ ${n.resumen}`
       }
     }
   </script>
-
-  <script>
+<script>
     async function autoGuardarPDFGeneradoEnRepo(doc, fileName, categoria, clienteFallback, tituloCustom) {
       try {
         if (!doc || typeof doc.output !== 'function' || typeof abrirDBDocs !== 'function') return;
@@ -5108,8 +5107,8 @@ ${n.resumen}`
           : '';
 
         const textoRef = `${fileName || ''} ${tituloCustom || ''}`;
-        const matchNumero = textoRef.match(/\b\d{1,4}(?:-\d{4})?\b/);
-        const numeroExplicito = matchNumero ? matchNumero[0] : '';
+        const matchNumero = textoRef.match(/(?:^|[^0-9])(\d{1,4}(?:-\d{4})?)(?:[^0-9]|$)/);
+        const numeroExplicito = matchNumero ? matchNumero[1] : '';
 
         const docIdBase = (typeof window.generarIdDocEstable === 'function')
           ? window.generarIdDocEstable(baseReg)
@@ -5119,7 +5118,9 @@ ${n.resumen}`
           .toString()
           .toLowerCase()
           .replace(/[^a-z0-9-]+/g, '_');
-        const docIdFinal = claveActa ? `${docIdBase}__${claveActa}` : docIdBase;
+        const docIdFinal = claveActa
+          ? `${docIdBase}__${claveActa}`
+          : `${docIdBase}__${Date.now()}`;
 
         let finalFileName = (fileName || `Documento_${correlativoFallback || fecha}.pdf`).toString().trim();
         let finalTitulo = (tituloCustom || finalFileName.replace(/\.pdf$/i, '').replace(/_/g, ' ')).toString().trim();
@@ -5268,8 +5269,8 @@ ${n.resumen}`
 
   function extraerNumeroActa(reg = {}) {
     const raw = reg.actaBaseId || reg.visitaId || reg.acta || `${reg.titulo || ""} ${reg.fileName || ""}`;
-    const m = String(raw).match(/\b\d{1,4}(?:-\d{4})?\b/);
-    return m ? normalizarSlug(m[0]) : "";
+    const m = String(raw).match(/(?:^|[^0-9])(\d{1,4}(?:-\d{4})?)(?:[^0-9]|$)/);
+    return m ? normalizarSlug(m[1]) : "";
   }
 
   function claveActaEstable(reg = {}) {
@@ -5465,8 +5466,8 @@ ${n.resumen}`
         }
 
         const baseId = typeof generarIdDoc === "function" ? generarIdDoc(reg) : "";
-        const matchActa = `${reg.fileName || ""} ${reg.titulo || ""}`.match(/\b\d{1,4}(?:-\d{4})?\b/);
-        const sufijoActa = matchActa ? `__${matchActa[0].toLowerCase()}` : "";
+        const matchActa = `${reg.fileName || ""} ${reg.titulo || ""}`.match(/(?:^|[^0-9])(\d{1,4}(?:-\d{4})?)(?:[^0-9]|$)/);
+        const sufijoActa = matchActa ? `__${matchActa[1].toLowerCase()}` : "";
         const docId = reg.docIdEstable || (baseId ? `${baseId}${sufijoActa}` : "");
 
         const comp = typeof claveCompuestaDoc === "function"
