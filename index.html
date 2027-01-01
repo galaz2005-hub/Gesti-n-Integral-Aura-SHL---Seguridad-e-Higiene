@@ -2276,17 +2276,41 @@
 
     ['pad-prof', 'pad-cli', 'pad-pt-prof', 'pad-pt-sup', 'pad-cap-prof'].forEach(initSignaturePad);
 
-    function limpiarFirma(id) {
+   function limpiarFirma(id) {
       const c = document.getElementById(id);
       if (c) c.getContext('2d').clearRect(0, 0, c.width, c.height);
     }
 
+    function obtenerClienteValidoVisita() {
+      const val = (document.getElementById('v-empresa')?.value || '').trim();
+      if (!val || val.toLowerCase() === 'no especificado' || val.toLowerCase() === 'sin nombre') {
+        return '';
+      }
+      return val;
+    }
+
+    function existeVisitaEnHistorial(acta, empresa, fecha) {
+      const hist = JSON.parse(localStorage.getItem('hys_visitas') || '[]');
+      return hist.some(
+        h =>
+          String(h.acta || '').trim() === String(acta || '').trim() &&
+          String(h.empresa || '').trim().toLowerCase() === String(empresa || '').trim().toLowerCase() &&
+          String(h.fecha || '').trim() === String(fecha || '').trim()
+      );
+    }
+
     function guardarVisitaHistorial() {
+      const empresaValida = obtenerClienteValidoVisita();
+      if (!empresaValida) {
+        alert('Cargá o seleccioná una empresa antes de guardar la visita.');
+        return;
+      }
+
       const hist = JSON.parse(localStorage.getItem('hys_visitas') || '[]');
       hist.unshift({
         fecha: document.getElementById('v-fecha').value || hoyISO,
         acta: document.getElementById('v-acta').value || '001',
-        empresa: document.getElementById('v-empresa').value || 'Sin nombre',
+        empresa: empresaValida,
         cuit: document.getElementById('v-cuit').value || '',
         domicilio: document.getElementById('v-domicilio').value || '',
         art: document.getElementById('v-art').value || '',
