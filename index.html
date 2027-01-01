@@ -2318,7 +2318,14 @@
       });
       localStorage.setItem('hys_visitas', JSON.stringify(hist.slice(0, 20)));
       renderHistorialVisitas();
-      generarPDFVisita(false);
+
+      // Punto 1: habilitar carga al repositorio solo desde Guardar
+      window.__guardarVisitaEnRepo = true;
+      try {
+        generarPDFVisita(false);
+      } finally {
+        window.__guardarVisitaEnRepo = false;
+      }
     }
 
     function cargarDesdeHistorial(idx) {
@@ -2360,7 +2367,7 @@
     renderHistorialVisitas();
 
     // =========================================================================
-    // PDF 1: CONSTANCIA DE VISITA EJECUTIVA (CON AUTO-CARGA AL REPOSITORIO)
+   // PDF 1: CONSTANCIA DE VISITA EJECUTIVA (CON AUTO-CARGA AL REPOSITORIO)
     // =========================================================================
     function generarPDFVisita(descargar = true) {
       const { jsPDF } = window.jspdf;
@@ -2540,14 +2547,27 @@
       doc.text('Notificado Conforme · Firma y Aclaración', 153, finalSigY + 32.5, { align: 'center' });
 
       aplicarPieDePaginaEjecutivo(doc, 210, 297);
-      const cleanEmp = emp.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 20);
-      autoGuardarPDFGeneradoEnRepo(doc, `Constancia_Visita_${cleanEmp}_${act}.pdf`, 'Visita Técnica', emp, `Constancia de Visita ${act} - ${emp}`);
+      const empresaValida = typeof obtenerClienteValidoVisita === 'function' ? obtenerClienteValidoVisita() : '';
+      const cleanEmp = (empresaValida || emp).replace(/[^a-zA-Z0-9]/g, '_').substring(0, 20);
+
+      // Punto 2: solo archivar en Repositorio Docs cuando viene explícitamente de Guardar y hay empresa válida
+      if (window.__guardarVisitaEnRepo && empresaValida && typeof autoGuardarPDFGeneradoEnRepo === 'function') {
+        autoGuardarPDFGeneradoEnRepo(
+          doc,
+          `Constancia_Visita_${cleanEmp}_${act}.pdf`,
+          'Visita Técnica',
+          empresaValida,
+          `Constancia de Visita ${act} - ${empresaValida}`
+        );
+      }
 
       if (descargar) {
         doc.save(`Constancia_Visita_${cleanEmp}_${act}.pdf`);
         mostrarToast('PDF Ejecutivo de Visita generado');
-      } else {
+      } else if (window.__guardarVisitaEnRepo && empresaValida) {
         mostrarToast('Visita guardada y PDF cargado al Repositorio');
+      } else {
+        mostrarToast('Visita guardada en historial local');
       }
     }
 
