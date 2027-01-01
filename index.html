@@ -5095,17 +5095,26 @@ ${n.resumen}`
         const correlativoFallback = (typeof window.obtenerCorrelativoIndexado === 'function')
           ? window.obtenerCorrelativoIndexado(baseReg, fecha.slice(0, 4))
           : '';
-        const docIdEstable = (typeof window.generarIdDocEstable === 'function')
+
+        const textoRef = `${fileName || ''} ${tituloCustom || ''}`;
+        const matchNumero = textoRef.match(/\b\d{1,4}(?:-\d{4})?\b/);
+        const numeroExplicito = matchNumero ? matchNumero[0] : '';
+
+        const docIdBase = (typeof window.generarIdDocEstable === 'function')
           ? window.generarIdDocEstable(baseReg)
           : `${fecha}_${cliente}`.toLowerCase().replace(/[^a-z0-9]+/g, '_');
 
-        // Respetar el correlativo explícito que ya viene en fileName o tituloCustom;
-        // solo usar correlativoFallback si no hay ningún número de acta/constancia.
-        const tieneNumeroExplicito = /\b\d{1,4}(?:-\d{4})?\b/.test(`${fileName || ''} ${tituloCustom || ''}`);
+        // Incluir el número de acta/constancia en la clave evita que visitas del mismo día se pisen
+        const claveActa = (numeroExplicito || correlativoFallback || '')
+          .toString()
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '_');
+        const docIdFinal = claveActa ? `${docIdBase}__${claveActa}` : docIdBase;
+
         let finalFileName = (fileName || `Documento_${correlativoFallback || fecha}.pdf`).toString().trim();
         let finalTitulo = (tituloCustom || finalFileName.replace(/\.pdf$/i, '').replace(/_/g, ' ')).toString().trim();
 
-        if (!tieneNumeroExplicito && correlativoFallback) {
+        if (!numeroExplicito && correlativoFallback) {
           finalFileName = finalFileName.replace(/(\.pdf)?$/i, `_${correlativoFallback}.pdf`);
           finalTitulo = `${finalTitulo} ${correlativoFallback}`.trim();
         }
@@ -5122,7 +5131,7 @@ ${n.resumen}`
           fileBlob: pdfBlob,
           fecha: fecha,
           obs: 'Generado automáticamente desde la solapa ' + cat,
-          docIdEstable: docIdEstable
+          docIdEstable: docIdFinal
         };
 
         const db = await abrirDBDocs();
@@ -5134,11 +5143,10 @@ ${n.resumen}`
         });
 
         const existente = locales.find(r =>
-          (r.docIdEstable && r.docIdEstable === docIdEstable) ||
-          (typeof window.generarIdDocEstable === 'function' && window.generarIdDocEstable(r) === docIdEstable)
+          r.docIdEstable && r.docIdEstable === docIdFinal
         );
         if (existente && existente.id !== undefined) {
-          registro.id = existente.id; // Reemplaza el registro existente en vez de duplicar
+          registro.id = existente.id; // Solo reemplaza si es exactamente la misma acta
         }
 
         const tx = db.transaction(STORE_DOCS, 'readwrite');
