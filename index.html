@@ -5091,132 +5091,108 @@ ${n.resumen}`
     }
   </script>
 <script>
-    async function autoGuardarPDFGeneradoEnRepo(doc, fileName, categoria, clienteFallback, tituloCustom) {
-      try {
-        if (!doc || typeof doc.output !== 'function' || typeof abrirDBDocs !== 'function') return;
-        const pdfBlob = doc.output('blob');
-        if (!pdfBlob) return;
+async function autoGuardarPDFGeneradoEnRepo(doc, fileName, categoria, clienteFallback, tituloCustom) {
+  try {
+    if (!doc || typeof doc.output !== 'function' || typeof abrirDBDocs !== 'function') return;
+    const pdfBlob = doc.output('blob');
+    if (!pdfBlob) return;
 
-        const cliente = (clienteFallback || '').toString().trim() || 'General / Estudio';
-        const cat = categoria || 'Informe PDF Generado';
-        const fecha = new Date().toISOString().slice(0, 10);
+    const cliente = (clienteFallback || '').toString().trim() || 'General / Estudio';
+    const cat = categoria || 'Informe PDF Generado';
+    const fecha = new Date().toISOString().slice(0, 10);
+    const slug = (v) => String(v || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
 
-        const baseReg = { categoria: cat, cliente: cliente, fecha: fecha };
-        const correlativoFallback = (typeof window.obtenerCorrelativoIndexado === 'function')
-          ? window.obtenerCorrelativoIndexado(baseReg, fecha.slice(0, 4))
-          : '';
+    // Rescate opcional del N° de acta si el llamador no lo incluyó en fileName/tituloCustom
+    const actaInputEl = document.querySelector('#acta-nro, #visita-acta, #nro-acta, [name="acta"]');
+    const actaDom = actaInputEl ? String(actaInputEl.value || '').trim() : '';
 
-        const textoRef = `${fileName || ''} ${tituloCustom || ''}`;
-        const matchNumero = textoRef.match(/(?:^|[^0-9])(\d{1,4}(?:-\d{4})?)(?:[^0-9]|$)/);
-        const numeroExplicito = matchNumero ? matchNumero[1] : '';
+    const textoRef = `${fileName || ''} ${tituloCustom || ''} ${actaDom}`;
+    const matchActa = textoRef.match(/(?:^|[^0-9])(\d{1,4}-\d{4})(?:[^0-9]|$)/);
+    const nroActa = matchActa ? matchActa[1].toLowerCase() : '';
 
-        const docIdBase = (typeof window.generarIdDocEstable === 'function')
-          ? window.generarIdDocEstable(baseReg)
-          : `${fecha}_${cliente}`.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const baseReg = { categoria: cat, cliente, fecha, acta: nroActa || actaDom };
+    const correlativo = (!nroActa && typeof window.obtenerCorrelativoIndexado === 'function')
+      ? window.obtenerCorrelativoIndexado(baseReg, fecha.slice(0, 4))
+      : '';
 
-        const claveActa = (numeroExplicito || correlativoFallback || '')
-          .toString()
-          .toLowerCase()
-          .replace(/[^a-z0-9-]+/g, '_');
-        const docIdFinal = claveActa
-          ? `${docIdBase}__${claveActa}`
-          : `${docIdBase}__${Date.now()}`;
+    const sufijoBase = nroActa || correlativo || '';
+    const finalFileName = (fileName || `Documento_${sufijoBase || Date.now()}.pdf`).toString().trim();
+    const baseTitulo = (tituloCustom || finalFileName.replace(/\.pdf$/i, '').replace(/_/g, ' ')).toString().trim();
+    const finalTitulo = (sufijoBase && !baseTitulo.toLowerCase().includes(sufijoBase.toLowerCase()))
+      ? `${baseTitulo} - ${sufijoBase}`
+      : baseTitulo;
 
-        let finalFileName = (fileName || `Documento_${correlativoFallback || fecha}.pdf`).toString().trim();
-        let finalTitulo = (tituloCustom || finalFileName.replace(/\.pdf$/i, '').replace(/_/g, ' ')).toString().trim();
+    // Clave única estricta por categoría + fecha + cliente + acta/archivo
+    const parteUnica = nroActa
+      ? `acta_${slug(nroActa)}`
+      : (slug(finalFileName.replace(/\.pdf$/i, '')) || `pdf_${Date.now()}`);
+    const docIdFinal = `doc_${slug(cat)}_${slug(fecha)}_${slug(cliente)}__${parteUnica}`;
 
-        if (!numeroExplicito && correlativoFallback) {
-          finalFileName = finalFileName.replace(/(\.pdf)?$/i, `_${correlativoFallback}.pdf`);
-          finalTitulo = `${finalTitulo} ${correlativoFallback}`.trim();
-        }
+    const registro = {
+      tipo: 'ARCHIVO',
+      categoria: cat,
+      cliente,
+      titulo: finalTitulo,
+      url: '',
+      fileName: finalFileName,
+      fileSize: pdfBlob.size,
+      mimeType: 'application/pdf',
+      fileBlob: pdfBlob,
+      fecha,
+      nroActa: nroActa || actaDom || '',
+      obs: 'Generado automáticamente desde la solapa ' + cat,
+      docIdEstable: docIdFinal,
+      guardadoEn: Date.now()
+    };
 
-        const registro = {
-          tipo: 'ARCHIVO',
-          categoria: cat,
-          cliente: cliente,
-          titulo: finalTitulo,
-          url: '',
-          fileName: finalFileName,
-          fileSize: pdfBlob.size,
-          mimeType: 'application/pdf',
-          fileBlob: pdfBlob,
-          fecha: fecha,
-          obs: 'Generado automáticamente desde la solapa ' + cat,
-          docIdEstable: docIdFinal
-        };
-
-        const db = await abrirDBDocs();
-        const txRead = db.transaction(STORE_DOCS, 'readonly');
-        const reqAll = txRead.objectStore(STORE_DOCS).getAll();
-        const locales = await new Promise((resolve) => {
-          reqAll.onsuccess = () => resolve(reqAll.result || []);
-          reqAll.onerror = () => resolve([]);
-        });
-
-        const existente = locales.find(r =>
-          r.docIdEstable && r.docIdEstable === docIdFinal
-        );
-        if (existente && existente.id !== undefined) {
-          registro.id = existente.id;
-        }
-
-        const tx = db.transaction(STORE_DOCS, 'readwrite');
-        tx.objectStore(STORE_DOCS).put(registro);
-        tx.oncomplete = async () => {
-          if (typeof cargarDocumentosDesdeDB === 'function') {
-            await cargarDocumentosDesdeDB();
-          }
-        };
-      } catch (err) {
-        console.warn('No se pudo auto-archivar el PDF en Repositorio Docs:', err);
-      }
-    }
-  </script>
-
-  <script>
-    function obtenerEmpresasUnicasRepo() {
-      const set = new Set();
-      try {
-        const agenda = JSON.parse(localStorage.getItem('hys_agenda_clientes') || '[]');
-        agenda.forEach(c => { if (c && c.razonSocial) set.add(c.razonSocial.trim()); });
-      } catch (e) {}
-      try {
-        const visitas = JSON.parse(localStorage.getItem('hys_visitas') || '[]');
-        visitas.forEach(v => { if (v && v.empresa) set.add(v.empresa.trim()); });
-      } catch (e) {}
-      if (typeof listaDocsCache !== 'undefined' && Array.isArray(listaDocsCache)) {
-        listaDocsCache.forEach(d => { if (d && d.cliente) set.add(d.cliente.trim()); });
-      }
-      return Array.from(set).filter(Boolean).sort((a, b) => a.localeCompare(b));
-    }
-
-    function actualizarDesplegablesEmpresasRepo() {
-      const empresas = obtenerEmpresasUnicasRepo();
-      const dl = document.getElementById('dl-empresas-repo');
-      if (dl) {
-        dl.innerHTML = empresas.map(e => '<option value="' + e.replace(/"/g, '&quot;') + '"></option>').join('');
-      }
-      const selForm = document.getElementById('doc-cliente-select');
-      if (selForm) {
-        const prev = selForm.value;
-        selForm.innerHTML = '<option value="">Empresas...</option>' +
-          empresas.map(e => '<option value="' + e.replace(/"/g, '&quot;') + '">' + e + '</option>').join('');
-        if (prev) selForm.value = prev;
-      }
-      const selFiltro = document.getElementById('doc-filtro-empresa');
-      if (selFiltro) {
-        const prev = selFiltro.value || 'TODAS';
-        selFiltro.innerHTML = '<option value="TODAS">Todas las empresas</option>' +
-          empresas.map(e => '<option value="' + e.replace(/"/g, '&quot;') + '">' + e + '</option>').join('');
-        selFiltro.value = prev;
-      }
-    }
-
-    document.addEventListener('DOMContentLoaded', () => {
-      setTimeout(actualizarDesplegablesEmpresasRepo, 300);
+    const db = await abrirDBDocs();
+    const locales = await new Promise((resolve) => {
+      const tx = db.transaction(STORE_DOCS, 'readonly');
+      const req = tx.objectStore(STORE_DOCS).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => resolve([]);
     });
-  </script>
-<!-- === SINCRONIZACIÓN AUTOMÁTICA FIREBASE FIRESTORE (CORREGIDA + CORRELATIVO ESTABLE + BORRADOS) === -->
+
+    // Solo reutiliza id si coincide exactamente docIdEstable, fileName y nroActa
+    const mismoDoc = locales.find(r =>
+      r.docIdEstable === docIdFinal &&
+      r.fileName === finalFileName &&
+      (r.nroActa || '') === (registro.nroActa || '')
+    );
+    if (mismoDoc && mismoDoc.id !== undefined) {
+      registro.id = mismoDoc.id;
+    } else {
+      delete registro.id;
+    }
+
+    const prevSubiendo = Boolean(window.__subiendoDocs);
+    window.__subiendoDocs = true;
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_DOCS, 'readwrite');
+        const store = tx.objectStore(STORE_DOCS);
+        const req = registro.id !== undefined ? store.put(registro) : store.add(registro);
+        req.onerror = () => reject(req.error);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('tx aborted'));
+      });
+    } finally {
+      setTimeout(() => { window.__subiendoDocs = prevSubiendo; }, 1200);
+    }
+
+    if (typeof cargarDocumentosDesdeDB === 'function') {
+      await cargarDocumentosDesdeDB();
+    }
+  } catch (err) {
+    window.__subiendoDocs = false;
+    console.warn('No se pudo auto-archivar el PDF en Repositorio Docs:', err);
+  }
+}
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import {
