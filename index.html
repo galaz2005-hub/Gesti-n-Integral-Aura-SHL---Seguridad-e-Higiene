@@ -4627,7 +4627,7 @@ ${n.resumen}`
       mostrarToast('Índice PDF de Documentación generado');
     }
 
-    cargarDocumentosDesdeDB();
+  cargarDocumentosDesdeDB();
   </script>
 
   <script>
@@ -4673,20 +4673,11 @@ ${n.resumen}`
 
     function aplicarPaqueteDatosRemoto(paquete) {
       if (!paquete || !paquete.datos || typeof paquete.datos !== 'object') return false;
-      const licAct = null;
       Object.keys(paquete.datos).forEach(function(k) {
         if (SYNC_DATA_KEYS.includes(k)) {
           localStorage.setItem(k, paquete.datos[k]);
         }
       });
-      // Preservar siempre la titularidad sellada por la licencia de este dispositivo
-      if (licAct && licAct.nombre && licAct.matricula) {
-        const prof = JSON.parse(localStorage.getItem('hys_perfil') || '{}');
-        prof.nombre = licAct.nombre;
-        prof.mat = licAct.matricula;
-        prof.email = licAct.email;
-        localStorage.setItem('hys_perfil', JSON.stringify(prof));
-      }
       return true;
     }
 
@@ -4750,30 +4741,40 @@ ${n.resumen}`
 
     function abrirModalSyncNube() {
       const cfg = getSyncConfig();
+      const apiEl = document.getElementById('sync-api-key');
+      const binEl = document.getElementById('sync-bin-id');
+      const autoEl = document.getElementById('sync-auto-check');
       if (cfg) {
-        document.getElementById('sync-api-key').value = cfg.apiKey || '';
-        document.getElementById('sync-bin-id').value = cfg.binId || '';
-        document.getElementById('sync-auto-check').checked = cfg.autoSync !== false;
+        if (apiEl) apiEl.value = cfg.apiKey || '';
+        if (binEl) binEl.value = cfg.binId || '';
+        if (autoEl) autoEl.checked = cfg.autoSync !== false;
       }
       actualizarIndicadorSyncUI();
       const m = document.getElementById('modal-sync-nube');
-      m.classList.remove('hidden');
-      m.classList.add('flex');
+      if (m) {
+        m.classList.remove('hidden');
+        m.classList.add('flex');
+      }
     }
 
     function cerrarModalSyncNube() {
       const m = document.getElementById('modal-sync-nube');
-      m.classList.add('hidden');
-      m.classList.remove('flex');
+      if (m) {
+        m.classList.add('hidden');
+        m.classList.remove('flex');
+      }
     }
 
     async function conectarYCrearOUnirNube() {
-      const apiKey = (document.getElementById('sync-api-key').value || '').trim();
-      let binId = (document.getElementById('sync-bin-id').value || '').trim();
-      const autoSync = document.getElementById('sync-auto-check').checked;
+      const apiEl = document.getElementById('sync-api-key');
+      const binEl = document.getElementById('sync-bin-id');
+      const autoEl = document.getElementById('sync-auto-check');
+      const apiKey = (apiEl ? apiEl.value : '').trim();
+      let binId = (binEl ? binEl.value : '').trim();
+      const autoSync = autoEl ? autoEl.checked : true;
 
       if (!apiKey) {
-        mostrarToast('Pegá tu X-Master-Key de JSONBin.io', 'warn');
+        if (typeof mostrarToast === 'function') mostrarToast('Pegá tu X-Master-Key de JSONBin.io', 'warn');
         return;
       }
 
@@ -4795,7 +4796,7 @@ ${n.resumen}`
           const data = await resp.json();
           binId = data && data.metadata && data.metadata.id;
           if (!binId) throw new Error('No se recibió el ID de bóveda');
-          document.getElementById('sync-bin-id').value = binId;
+          if (binEl) binEl.value = binId;
           saveSyncConfig({
             apiKey: apiKey,
             binId: binId,
@@ -4803,7 +4804,7 @@ ${n.resumen}`
             lastSyncAt: paquete.updatedAt,
             localUpdatedAt: paquete.updatedAt
           });
-          mostrarToast('¡Bóveda creada! Copiá el Bin ID para vincular tu otro dispositivo.');
+          if (typeof mostrarToast === 'function') mostrarToast('¡Bóveda creada! Copiá el Bin ID para vincular tu otro dispositivo.');
         } else {
           saveSyncConfig({
             apiKey: apiKey,
@@ -4817,13 +4818,13 @@ ${n.resumen}`
       } catch (err) {
         console.error(err);
         actualizarIndicadorSyncUI('error');
-        mostrarToast('No se pudo conectar con JSONBin. Verificá tu API Key y conexión.', 'warn');
+        if (typeof mostrarToast === 'function') mostrarToast('No se pudo conectar con JSONBin. Verificá tu API Key y conexión.', 'warn');
       }
     }
 
     async function sincronizarBidireccional(mostrarAviso) {
       const cfg = getSyncConfig();
-      if (!cfg || !cfg.apiKey || !cfg.binId ) return;
+      if (!cfg || !cfg.apiKey || !cfg.binId) return;
       if (!navigator.onLine) {
         actualizarIndicadorSyncUI('error');
         return;
@@ -4859,7 +4860,7 @@ ${n.resumen}`
           refrescarVistasTrasSync();
           cfg.lastSyncAt = new Date().toISOString();
           saveSyncConfig(cfg);
-          if (mostrarAviso) mostrarToast('Datos actualizados desde ' + (remoto.device || 'la nube'));
+          if (mostrarAviso && typeof mostrarToast === 'function') mostrarToast('Datos actualizados desde ' + (remoto.device || 'la nube'));
         } else if (hayDatosLocales) {
           const paquete = construirPaqueteDatosLocal();
           paquete.updatedAt = localTime > 0 ? localEditStr : paquete.updatedAt;
@@ -4875,16 +4876,16 @@ ${n.resumen}`
           localStorage.setItem('hys_local_last_edit', paquete.updatedAt);
           cfg.lastSyncAt = new Date().toISOString();
           saveSyncConfig(cfg);
-          if (mostrarAviso) mostrarToast('Cambios sincronizados en la nube');
+          if (mostrarAviso && typeof mostrarToast === 'function') mostrarToast('Cambios sincronizados en la nube');
         } else {
           cfg.lastSyncAt = new Date().toISOString();
           saveSyncConfig(cfg);
-          if (mostrarAviso) mostrarToast('Todo al día');
+          if (mostrarAviso && typeof mostrarToast === 'function') mostrarToast('Todo al día');
         }
       } catch (err) {
         console.warn('Fallo sincronización:', err);
         actualizarIndicadorSyncUI('error');
-        if (mostrarAviso) mostrarToast('No se pudo sincronizar ahora (revisá tu conexión)', 'warn');
+        if (mostrarAviso && typeof mostrarToast === 'function') mostrarToast('No se pudo sincronizar ahora (revisá tu conexión)', 'warn');
       } finally {
         isSyncingNow = false;
       }
@@ -4893,23 +4894,25 @@ ${n.resumen}`
     function sincronizarAhoraManual() {
       const cfg = getSyncConfig();
       if (!cfg || !cfg.apiKey || !cfg.binId) {
-        mostrarToast('Primero ingresá tu API Key y tocá Vincular Nube', 'warn');
+        if (typeof mostrarToast === 'function') mostrarToast('Primero ingresá tu API Key y tocá Vincular Nube', 'warn');
         return;
       }
       sincronizarBidireccional(true);
     }
 
     function copiarCredencialesSync() {
-      const apiKey = (document.getElementById('sync-api-key').value || '').trim();
-      const binId = (document.getElementById('sync-bin-id').value || '').trim();
+      const apiEl = document.getElementById('sync-api-key');
+      const binEl = document.getElementById('sync-bin-id');
+      const apiKey = (apiEl ? apiEl.value : '').trim();
+      const binId = (binEl ? binEl.value : '').trim();
       if (!apiKey || !binId) {
-        mostrarToast('Primero vinculá la nube para obtener el Bin ID', 'warn');
+        if (typeof mostrarToast === 'function') mostrarToast('Primero vinculá la nube para obtener el Bin ID', 'warn');
         return;
       }
       const texto = 'Claves de Sincronización · Gestión Integral HyS:\nAPI Key: ' + apiKey + '\nBin ID: ' + binId;
       if (navigator.clipboard) {
         navigator.clipboard.writeText(texto).then(function() {
-          mostrarToast('Claves copiadas al portapapeles');
+          if (typeof mostrarToast === 'function') mostrarToast('Claves copiadas al portapapeles');
         });
       } else {
         prompt('Copiá estos datos para pegarlos en tu otro dispositivo:', texto);
@@ -4919,10 +4922,12 @@ ${n.resumen}`
     function desvincularNubeSync() {
       if (!confirm('¿Desvincular la nube en este dispositivo? Tus datos locales no se borrarán.')) return;
       localStorage.removeItem(SYNC_CFG_KEY);
-      document.getElementById('sync-api-key').value = '';
-      document.getElementById('sync-bin-id').value = '';
+      const apiEl = document.getElementById('sync-api-key');
+      const binEl = document.getElementById('sync-bin-id');
+      if (apiEl) apiEl.value = '';
+      if (binEl) binEl.value = '';
       actualizarIndicadorSyncUI();
-      mostrarToast('Sincronización en la nube desvinculada');
+      if (typeof mostrarToast === 'function') mostrarToast('Sincronización en la nube desvinculada');
     }
 
     async function compartirRespaldoNativo() {
@@ -4942,10 +4947,12 @@ ${n.resumen}`
           return;
         } catch (e) {}
       }
-      exportarRespaldoJSON();
+      if (typeof exportarRespaldoJSON === 'function') exportarRespaldoJSON();
     }
 
     (function() {
+      if (localStorage.__hysSyncPatched) return;
+      localStorage.__hysSyncPatched = true;
       const origSetItem = localStorage.setItem.bind(localStorage);
       localStorage.setItem = function(k, v) {
         origSetItem(k, v);
@@ -5035,44 +5042,52 @@ ${n.resumen}`
       const btnExt = document.getElementById('mvdu-btn-externo');
       const btnDesc = document.getElementById('mvdu-btn-descargar');
 
-      titEl.innerText = titulo || fileName || 'Documento guardado';
+      if (titEl) titEl.innerText = titulo || fileName || 'Documento guardado';
 
-      btnExt.onclick = function() {
-        window.open(url, '_blank');
-      };
-      btnDesc.onclick = function() {
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName || (titulo ? titulo + '.pdf' : 'documento.pdf');
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      };
+      if (btnExt) {
+        btnExt.onclick = function() {
+          window.open(url, '_blank');
+        };
+      }
+      if (btnDesc) {
+        btnDesc.onclick = function() {
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = fileName || (titulo ? titulo + '.pdf' : 'documento.pdf');
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        };
+      }
 
       const tipo = (mimeType || blob.type || '').toLowerCase();
       const nombre = (fileName || '').toLowerCase();
 
-      if (tipo.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/.test(nombre)) {
-        cont.innerHTML = '<img src="' + url + '" alt="' + (titulo || '') + '" class="max-w-full max-h-full object-contain rounded-lg shadow" />';
-      } else if (tipo === 'application/pdf' || nombre.endsWith('.pdf')) {
-        cont.innerHTML = '<iframe src="' + url + '#toolbar=1" class="w-full h-full rounded-lg border-0 bg-white"></iframe>';
-      } else if (tipo.startsWith('text/') || /\.(txt|csv|json|md)$/.test(nombre)) {
-        const reader = new FileReader();
-        reader.onload = function(e) {
-          cont.innerHTML = '<pre class="w-full h-full overflow-auto bg-white p-4 rounded-lg text-xs text-slate-800 whitespace-pre-wrap font-mono border border-slate-200"></pre>';
-          cont.querySelector('pre').textContent = e.target.result;
-        };
-        reader.readAsText(blob);
-      } else {
-        cont.innerHTML = '<div class="text-center bg-white p-6 rounded-2xl border border-slate-200 max-w-md">' +
-          '<p class="text-sm font-bold text-[#1B365D] mb-2">Vista previa no disponible para este formato</p>' +
-          '<p class="text-xs text-slate-500 mb-4">' + (fileName || 'Archivo guardado') + '</p>' +
-          '<button type="button" onclick="document.getElementById(\'mvdu-btn-descargar\').click()" class="bg-[#1B365D] text-white text-xs font-bold px-4 py-2 rounded-xl">⬇ Descargar para abrir</button>' +
-          '</div>';
+      if (cont) {
+        if (tipo.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/.test(nombre)) {
+          cont.innerHTML = '<img src="' + url + '" alt="' + (titulo || '') + '" class="max-w-full max-h-full object-contain rounded-lg shadow" />';
+        } else if (tipo === 'application/pdf' || nombre.endsWith('.pdf')) {
+          cont.innerHTML = '<iframe src="' + url + '#toolbar=1" class="w-full h-full rounded-lg border-0 bg-white"></iframe>';
+        } else if (tipo.startsWith('text/') || /\.(txt|csv|json|md)$/.test(nombre)) {
+          const reader = new FileReader();
+          reader.onload = function(e) {
+            cont.innerHTML = '<pre class="w-full h-full overflow-auto bg-white p-4 rounded-lg text-xs text-slate-800 whitespace-pre-wrap font-mono border border-slate-200"></pre>';
+            cont.querySelector('pre').textContent = e.target.result;
+          };
+          reader.readAsText(blob);
+        } else {
+          cont.innerHTML = '<div class="text-center bg-white p-6 rounded-2xl border border-slate-200 max-w-md">' +
+            '<p class="text-sm font-bold text-[#1B365D] mb-2">Vista previa no disponible para este formato</p>' +
+            '<p class="text-xs text-slate-500 mb-4">' + (fileName || 'Archivo guardado') + '</p>' +
+            '<button type="button" onclick="document.getElementById(\'mvdu-btn-descargar\').click()" class="bg-[#1B365D] text-white text-xs font-bold px-4 py-2 rounded-xl">⬇ Descargar para abrir</button>' +
+            '</div>';
+        }
       }
 
-      m.classList.remove('hidden');
-      m.classList.add('flex');
+      if (m) {
+        m.classList.remove('hidden');
+        m.classList.add('flex');
+      }
     }
   </script>
 
@@ -5229,7 +5244,6 @@ ${n.resumen}`
   const borradosRef = doc(db, "hys_sync", "docs_borrados");
   const docsColRef = collection(db, "hys_docs");
 
-  // Referencias nativas únicas antes de cualquier uso o parche
   const originalSetItem = localStorage.setItem.bind(localStorage);
   const originalRemoveItem = localStorage.removeItem.bind(localStorage);
   const originalDelete = window.__origIDBDelete || (window.__origIDBDelete = IDBObjectStore.prototype.delete);
@@ -5241,7 +5255,6 @@ ${n.resumen}`
   window.__bajandoDocs = window.__bajandoDocs || false;
   window.__docsRecienBajados = window.__docsRecienBajados || new Set();
 
-  // --- LISTA LOCAL DE BORRADOS (TOMBSTONES) Y MAPA DE CORRELATIVOS ---
   const KEY_BORRADOS = "hys_docs_borrados_ids";
   const MAPA_CORRELATIVO_KEY = "hys_correlativo_docs_v1";
 
@@ -5310,7 +5323,6 @@ ${n.resumen}`
     sincronizandoDesdeNube = false;
   }
 
-  // --- 1. SINCRONIZAR LOCALSTORAGE ---
   async function subirAFirestore() {
     if (sincronizandoDesdeNube) return;
     try {
@@ -5331,8 +5343,9 @@ ${n.resumen}`
     }
   }
 
+  const prevSetItem = localStorage.setItem.bind(localStorage);
   localStorage.setItem = function (key, value) {
-    originalSetItem(key, value);
+    prevSetItem(key, value);
     if (!sincronizandoDesdeNube && key !== KEY_BORRADOS && key !== MAPA_CORRELATIVO_KEY) {
       clearTimeout(timerSubida);
       timerSubida = setTimeout(subirAFirestore, 1500);
@@ -5367,7 +5380,6 @@ ${n.resumen}`
     }
   });
 
-  // Escuchar lista compartida de PDFs borrados
   if (!window.__borradosSnapshotActivo) {
     window.__borradosSnapshotActivo = true;
     onSnapshot(borradosRef, async (snapshot) => {
@@ -5399,7 +5411,6 @@ ${n.resumen}`
     });
   }
 
-  // --- 2. SINCRONIZAR REPOSITORIO DOCS ---
   function blobABase64(blob) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -5491,7 +5502,6 @@ ${n.resumen}`
     }
   }
 
-  // Interceptar borrado en IndexedDB: borrado SINCRÓNICO primero, Firestore en background
   if (!IDBObjectStore.prototype.__docsDeletePatched) {
     IDBObjectStore.prototype.delete = function (key) {
       if (typeof STORE_DOCS !== "undefined" && this.name === STORE_DOCS) {
@@ -5541,7 +5551,6 @@ ${n.resumen}`
     }, 2000);
   });
 
-  // Único listener onSnapshot con upsert por docId estable
   if (!window.__docsSnapshotActivo) {
     window.__docsSnapshotActivo = true;
 
@@ -5670,8 +5679,8 @@ ${n.resumen}`
     if (typeof initSignaturePad === 'function') {
       initSignaturePad('pad-firma-individual');
     }
-    renderOperariosPermiso();
-    renderParticipantesCap();
+    if (typeof renderOperariosPermiso === 'function') renderOperariosPermiso();
+    if (typeof renderParticipantesCap === 'function') renderParticipantesCap();
   });
 
   let _firmaTarget = { tipo: null, idx: -1 };
@@ -5681,27 +5690,31 @@ ${n.resumen}`
     const sub = document.getElementById('mfi-subtitulo');
     if (sub) sub.innerText = `Firma de: ${nombrePersona || 'Trabajador'}`;
 
-    limpiarFirma('pad-firma-individual');
+    if (typeof limpiarFirma === 'function') limpiarFirma('pad-firma-individual');
 
     const lista = tipo === 'cap' ? participantesCap : operariosPermiso;
-    if (lista[idx] && lista[idx].firma) {
+    if (lista && lista[idx] && lista[idx].firma) {
       const img = new Image();
       img.onload = function() {
         const c = document.getElementById('pad-firma-individual');
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        if (c) c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       };
       img.src = lista[idx].firma;
     }
 
     const m = document.getElementById('modal-firma-individual');
-    m.classList.remove('hidden');
-    m.classList.add('flex');
+    if (m) {
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+    }
   }
 
   function cerrarModalFirmaIndividual() {
     const m = document.getElementById('modal-firma-individual');
-    m.classList.add('hidden');
-    m.classList.remove('flex');
+    if (m) {
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
   }
 
   function canvasEstaVacio(canvas) {
@@ -5715,14 +5728,14 @@ ${n.resumen}`
 
   function guardarFirmaIndividual() {
     const canvas = document.getElementById('pad-firma-individual');
-    const dataUrl = canvasEstaVacio(canvas) ? null : canvas.toDataURL('image/png');
+    const dataUrl = canvas ? (canvasEstaVacio(canvas) ? null : canvas.toDataURL('image/png')) : null;
 
     if (_firmaTarget.tipo === 'cap' && participantesCap[_firmaTarget.idx]) {
       participantesCap[_firmaTarget.idx].firma = dataUrl;
-      renderParticipantesCap();
+      if (typeof renderParticipantesCap === 'function') renderParticipantesCap();
     } else if (_firmaTarget.tipo === 'pt' && operariosPermiso[_firmaTarget.idx]) {
       operariosPermiso[_firmaTarget.idx].firma = dataUrl;
-      renderOperariosPermiso();
+      if (typeof renderOperariosPermiso === 'function') renderOperariosPermiso();
     }
     cerrarModalFirmaIndividual();
     if (typeof mostrarToast === 'function') {
