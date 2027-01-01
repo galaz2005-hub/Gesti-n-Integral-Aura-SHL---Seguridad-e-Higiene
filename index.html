@@ -2404,7 +2404,7 @@
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF('p', 'mm', 'a4');
       const perf = getPerfil();
-      const act = document.getElementById('v-acta').value || '001';
+      const act = (document.getElementById('v-acta')?.value || '001').trim() || '001';
       let curY = dibujarMarcoEjecutivoPDF(doc, 'CONSTANCIA DE VISITA TÉCNICA', 'Servicio de Higiene y Seguridad en el Trabajo', `ACTA N° ${act}`, 210, 297);
 
       const emp = document.getElementById('v-empresa').value || 'No especificado';
@@ -2582,7 +2582,7 @@
       const cleanEmp = (empresaValida || emp).replace(/[^a-zA-Z0-9]/g, '_').substring(0, 20);
       const actLimpia = (document.getElementById('v-acta')?.value || act || '').trim();
 
-      // Punto 2: solo archivar en Repositorio Docs cuando viene explícitamente de Guardar y hay empresa válida
+      // Solo archivar en Repositorio Docs cuando viene explícitamente de Guardar y hay empresa válida
       if (guardarEnRepo && empresaValida && actLimpia && typeof autoGuardarPDFGeneradoEnRepo === 'function') {
         autoGuardarPDFGeneradoEnRepo(
           doc,
@@ -4768,7 +4768,6 @@ ${n.resumen}`
     }
 
     async function conectarYCrearOUnirNube() {
-      
       const apiKey = (document.getElementById('sync-api-key').value || '').trim();
       let binId = (document.getElementById('sync-bin-id').value || '').trim();
       const autoSync = document.getElementById('sync-auto-check').checked;
@@ -4781,7 +4780,6 @@ ${n.resumen}`
       actualizarIndicadorSyncUI('syncing');
       try {
         if (!binId) {
-          // Crear una nueva bóveda en JSONBin con los datos actuales de este equipo
           const paquete = construirPaqueteDatosLocal();
           const resp = await fetch('https://api.jsonbin.io/v3/b', {
             method: 'POST',
@@ -4807,7 +4805,6 @@ ${n.resumen}`
           });
           mostrarToast('¡Bóveda creada! Copiá el Bin ID para vincular tu otro dispositivo.');
         } else {
-          // Unirse a una bóveda existente y descargar los datos más recientes
           saveSyncConfig({
             apiKey: apiKey,
             binId: binId,
@@ -4857,7 +4854,6 @@ ${n.resumen}`
         );
 
         if (remoto && remoto.app === 'Suite_Gestion_Integral_HyS' && remoteTime > localTime && Object.keys(remoto.datos || {}).length > 0) {
-          // La nube tiene cambios más recientes hechos desde el otro dispositivo
           aplicarPaqueteDatosRemoto(remoto);
           localStorage.setItem('hys_local_last_edit', remoteEditStr);
           refrescarVistasTrasSync();
@@ -4865,7 +4861,6 @@ ${n.resumen}`
           saveSyncConfig(cfg);
           if (mostrarAviso) mostrarToast('Datos actualizados desde ' + (remoto.device || 'la nube'));
         } else if (hayDatosLocales) {
-          // Este dispositivo tiene modificaciones más recientes -> subir a la nube
           const paquete = construirPaqueteDatosLocal();
           paquete.updatedAt = localTime > 0 ? localEditStr : paquete.updatedAt;
           const respPut = await fetch('https://api.jsonbin.io/v3/b/' + encodeURIComponent(cfg.binId), {
@@ -4931,7 +4926,6 @@ ${n.resumen}`
     }
 
     async function compartirRespaldoNativo() {
-      
       const paquete = construirPaqueteDatosLocal();
       const fechaHoy = new Date().toISOString().slice(0, 10);
       const fileName = 'Respaldo_Gestion_HyS_' + fechaHoy + '.json';
@@ -4951,7 +4945,6 @@ ${n.resumen}`
       exportarRespaldoJSON();
     }
 
-    // Interceptar cambios locales en localStorage para disparar auto-sincronización inteligente
     (function() {
       const origSetItem = localStorage.setItem.bind(localStorage);
       localStorage.setItem = function(k, v) {
@@ -5107,7 +5100,6 @@ ${n.resumen}`
           ? window.generarIdDocEstable(baseReg)
           : `${fecha}_${cliente}`.toLowerCase().replace(/[^a-z0-9]+/g, '_');
 
-        // Incluir el número de acta/constancia en la clave evita que visitas del mismo día se pisen
         const claveActa = (numeroExplicito || correlativoFallback || '')
           .toString()
           .toLowerCase()
@@ -5149,7 +5141,7 @@ ${n.resumen}`
           r.docIdEstable && r.docIdEstable === docIdFinal
         );
         if (existente && existente.id !== undefined) {
-          registro.id = existente.id; // Solo reemplaza si es exactamente la misma acta
+          registro.id = existente.id;
         }
 
         const tx = db.transaction(STORE_DOCS, 'readwrite');
@@ -5237,7 +5229,9 @@ ${n.resumen}`
   const borradosRef = doc(db, "hys_sync", "docs_borrados");
   const docsColRef = collection(db, "hys_docs");
 
-  // Referencia nativa única (nunca pisada por interceptores)
+  // Referencias nativas únicas antes de cualquier uso o parche
+  const originalSetItem = localStorage.setItem.bind(localStorage);
+  const originalRemoveItem = localStorage.removeItem.bind(localStorage);
   const originalDelete = window.__origIDBDelete || (window.__origIDBDelete = IDBObjectStore.prototype.delete);
 
   let sincronizandoDesdeNube = false;
@@ -5259,15 +5253,23 @@ ${n.resumen}`
       .replace(/^_+|_+$/g, "");
   }
 
+  function extraerNumeroActa(reg = {}) {
+    const raw = reg.actaBaseId || reg.visitaId || reg.acta || `${reg.titulo || ""} ${reg.fileName || ""}`;
+    const m = String(raw).match(/\b\d{1,4}(?:-\d{4})?\b/);
+    return m ? normalizarSlug(m[0]) : "";
+  }
+
   function claveActaEstable(reg = {}) {
     const categoria = normalizarSlug(reg.categoria || "visita_tecnica");
     const fecha = normalizarSlug(reg.fecha || "");
     const cliente = normalizarSlug(reg.cliente || "sin_cliente");
-    const actaBase = normalizarSlug(reg.actaBaseId || reg.visitaId || "");
-    return actaBase ? `${categoria}::${actaBase}` : `${categoria}::${fecha}::${cliente}`;
+    const acta = extraerNumeroActa(reg);
+    return acta
+      ? `${categoria}::${fecha}::${cliente}::${acta}`
+      : `${categoria}::${fecha}::${cliente}`;
   }
 
-  function obtenerCorrelativoIndexado(reg = {}, anio = "2026") {
+  function obtenerCorrelativoIndexado(reg = {}, anio = "2027") {
     const clave = claveActaEstable(reg);
     let mapa = {};
     try {
@@ -5283,11 +5285,10 @@ ${n.resumen}`
     const correlativo = `${siguiente}-${anio}`;
 
     mapa[clave] = correlativo;
-    originalSetItem.call(localStorage, MAPA_CORRELATIVO_KEY, JSON.stringify(mapa));
+    originalSetItem(MAPA_CORRELATIVO_KEY, JSON.stringify(mapa));
     return correlativo;
   }
 
-  // ID fijo para IndexedDB y Firestore (sin fileName ni correlativo incremental)
   function generarIdDoc(reg = {}) {
     if (reg.docIdEstable) return reg.docIdEstable;
     return `doc_${normalizarSlug(claveActaEstable(reg))}`;
@@ -5305,7 +5306,7 @@ ${n.resumen}`
   }
   function guardarBorradosLocal(setIds) {
     sincronizandoDesdeNube = true;
-    originalSetItem.call(localStorage, KEY_BORRADOS, JSON.stringify([...setIds]));
+    originalSetItem(KEY_BORRADOS, JSON.stringify([...setIds]));
     sincronizandoDesdeNube = false;
   }
 
@@ -5330,18 +5331,16 @@ ${n.resumen}`
     }
   }
 
-  const originalSetItem = localStorage.setItem;
   localStorage.setItem = function (key, value) {
-    originalSetItem.apply(this, arguments);
+    originalSetItem(key, value);
     if (!sincronizandoDesdeNube && key !== KEY_BORRADOS && key !== MAPA_CORRELATIVO_KEY) {
       clearTimeout(timerSubida);
       timerSubida = setTimeout(subirAFirestore, 1500);
     }
   };
 
-  const originalRemoveItem = localStorage.removeItem;
   localStorage.removeItem = function (key) {
-    originalRemoveItem.apply(this, arguments);
+    originalRemoveItem(key);
     if (!sincronizandoDesdeNube && key !== KEY_BORRADOS && key !== MAPA_CORRELATIVO_KEY) {
       setDoc(docRef, { [key]: deleteField(), _ultimaActualizacion: Date.now() }, { merge: true })
         .catch(err => console.warn("Error al borrar clave en Firestore:", err));
@@ -5357,7 +5356,7 @@ ${n.resumen}`
     for (const [clave, valor] of Object.entries(data)) {
       if (clave === "_ultimaActualizacion" || clave === KEY_BORRADOS || clave === MAPA_CORRELATIVO_KEY) continue;
       if (localStorage.getItem(clave) !== valor) {
-        originalSetItem.call(localStorage, clave, valor);
+        originalSetItem(clave, valor);
         huboCambios = true;
       }
     }
@@ -5423,6 +5422,8 @@ ${n.resumen}`
     return `${docId}__${Number(fileSize) || 0}`;
   }
 
+  const originalIDBDelete = originalDelete;
+
   async function subirDocsAFirestore() {
     if (typeof abrirDBDocs !== "function" || typeof STORE_DOCS === "undefined") return;
     if (window.__bajandoDocs || window.__subiendoDocs) return;
@@ -5433,7 +5434,8 @@ ${n.resumen}`
     }, 30000);
 
     try {
-      const borrados = obtenerBorradosLocal();
+      const borrados = typeof obtenerBorradosLocal === "function" ? obtenerBorradosLocal() : new Set();
+      const recientes = window.__docsRecienBajados instanceof Set ? window.__docsRecienBajados : new Set();
       const idb = await abrirDBDocs();
       const docs = await new Promise((resolve, reject) => {
         const tx = idb.transaction(STORE_DOCS, "readonly");
@@ -5451,9 +5453,16 @@ ${n.resumen}`
           continue;
         }
 
-        const docId = generarIdDoc(reg);
-        const comp = claveCompuestaDoc(docId, reg.fileSize);
-        if (!docId || vistos.has(comp) || window.__docsRecienBajados.has(comp)) continue;
+        const baseId = typeof generarIdDoc === "function" ? generarIdDoc(reg) : "";
+        const matchActa = `${reg.fileName || ""} ${reg.titulo || ""}`.match(/\b\d{1,4}(?:-\d{4})?\b/);
+        const sufijoActa = matchActa ? `__${matchActa[0].toLowerCase()}` : "";
+        const docId = reg.docIdEstable || (baseId ? `${baseId}${sufijoActa}` : "");
+
+        const comp = typeof claveCompuestaDoc === "function"
+          ? claveCompuestaDoc(docId, reg.fileSize)
+          : `${docId}_${reg.fileSize || 0}`;
+
+        if (!docId || vistos.has(comp) || recientes.has(comp)) continue;
         if (borrados.has(docId)) continue;
         vistos.add(comp);
 
@@ -5491,7 +5500,7 @@ ${n.resumen}`
           const getReq = store.get(key);
           getReq.onsuccess = () => {
             const reg = getReq.result;
-            originalDelete.call(store, key);
+            originalIDBDelete.call(store, key);
 
             if (reg) {
               const docId = generarIdDoc(reg);
@@ -5502,20 +5511,18 @@ ${n.resumen}`
               Promise.allSettled([
                 deleteDoc(doc(docsColRef, docId)),
                 setDoc(borradosRef, { ids: arrayUnion(docId) }, { merge: true })
-              ]).then(() => {
-                console.log("🗑️ PDF eliminado y agregado a lista de borrados:", docId);
-              }).catch(err => {
+              ]).catch(err => {
                 console.warn("No se pudo registrar el borrado en Firestore:", err);
               });
             }
           };
-          getReq.onerror = () => originalDelete.call(store, key);
+          getReq.onerror = () => originalIDBDelete.call(store, key);
           return getReq;
         } catch (err) {
           console.warn("Error al interceptar borrado:", err);
         }
       }
-      return originalDelete.apply(this, arguments);
+      return originalIDBDelete.apply(this, arguments);
     };
     IDBObjectStore.prototype.__docsDeletePatched = true;
   }
@@ -5568,7 +5575,7 @@ ${n.resumen}`
             const d = change.doc.data() || {};
             if (!d.fileBase64) continue;
 
-            const docId = change.doc.id;
+            const docId = d.docIdEstable || change.doc.id;
             const comp = claveCompuestaDoc(docId, d.fileSize);
             if (borrados.has(docId) || clavesLocales.has(comp) || window.__docsRecienBajados.has(comp)) {
               continue;
@@ -5593,7 +5600,7 @@ ${n.resumen}`
               docIdEstable: docId
             };
             if (localMatch && localMatch.id !== undefined) {
-              nuevoReg.id = localMatch.id; // Upsert sobre el registro existente
+              nuevoReg.id = localMatch.id;
             }
 
             await new Promise((resolve, reject) => {
@@ -5608,10 +5615,11 @@ ${n.resumen}`
           }
 
           if (change.type === "removed") {
-            const localMatch = locales.find(r => generarIdDoc(r) === change.doc.id);
+            const docIdRemoto = change.doc.data()?.docIdEstable || change.doc.id;
+            const localMatch = locales.find(r => generarIdDoc(r) === docIdRemoto);
             if (localMatch && localMatch.id !== undefined) {
               const txDel = idb.transaction(STORE_DOCS, "readwrite");
-              originalDelete.call(txDel.objectStore(STORE_DOCS), localMatch.id);
+              originalIDBDelete.call(txDel.objectStore(STORE_DOCS), localMatch.id);
               huboCambios = true;
             }
           }
@@ -5658,7 +5666,6 @@ ${n.resumen}`
   </div>
 </div>
 <script>
-  // Inicializar el pad de firma del modal
   document.addEventListener('DOMContentLoaded', () => {
     if (typeof initSignaturePad === 'function') {
       initSignaturePad('pad-firma-individual');
@@ -5667,8 +5674,7 @@ ${n.resumen}`
     renderParticipantesCap();
   });
 
-  // Estado del modal de firma
-  let _firmaTarget = { tipo: null, idx: -1 }; // tipo: 'cap' | 'pt'
+  let _firmaTarget = { tipo: null, idx: -1 };
 
   function abrirModalFirmaIndividual(tipo, idx, nombrePersona) {
     _firmaTarget = { tipo, idx };
@@ -5677,7 +5683,6 @@ ${n.resumen}`
 
     limpiarFirma('pad-firma-individual');
 
-    // Si ya tenía una firma guardada, la precargamos en el canvas
     const lista = tipo === 'cap' ? participantesCap : operariosPermiso;
     if (lista[idx] && lista[idx].firma) {
       const img = new Image();
@@ -5724,7 +5729,6 @@ ${n.resumen}`
       mostrarToast(dataUrl ? 'Firma guardada correctamente' : 'Firma borrada');
     }
   }
-
   // =========================================================================
   // CAPACITACIONES: RENDER Y PDF CON FIRMAS DIGITALES
   // =========================================================================
