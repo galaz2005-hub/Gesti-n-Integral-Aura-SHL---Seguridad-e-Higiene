@@ -2395,7 +2395,7 @@
     renderHistorialVisitas();
 
     // =========================================================================
-   // PDF 1: CONSTANCIA DE VISITA EJECUTIVA (CON AUTO-CARGA AL REPOSITORIO)
+    // PDF 1: CONSTANCIA DE VISITA EJECUTIVA (CON AUTO-CARGA AL REPOSITORIO)
     // =========================================================================
     function generarPDFVisita(descargar = true) {
       const { jsPDF } = window.jspdf;
@@ -2577,20 +2577,21 @@
       aplicarPieDePaginaEjecutivo(doc, 210, 297);
       const empresaValida = typeof obtenerClienteValidoVisita === 'function' ? obtenerClienteValidoVisita() : '';
       const cleanEmp = (empresaValida || emp).replace(/[^a-zA-Z0-9]/g, '_').substring(0, 20);
+      const actLimpia = (document.getElementById('v-acta')?.value || act || '').trim();
 
       // Punto 2: solo archivar en Repositorio Docs cuando viene explícitamente de Guardar y hay empresa válida
-      if (window.__guardarVisitaEnRepo && empresaValida && typeof autoGuardarPDFGeneradoEnRepo === 'function') {
+      if (window.__guardarVisitaEnRepo && empresaValida && actLimpia && typeof autoGuardarPDFGeneradoEnRepo === 'function') {
         autoGuardarPDFGeneradoEnRepo(
           doc,
-          `Constancia_Visita_${cleanEmp}_${act}.pdf`,
+          `Constancia_Visita_${cleanEmp}_${actLimpia}.pdf`,
           'Visita Técnica',
           empresaValida,
-          `Constancia de Visita ${act} - ${empresaValida}`
+          `Constancia de Visita ${actLimpia} - ${empresaValida}`
         );
       }
 
       if (descargar) {
-        doc.save(`Constancia_Visita_${cleanEmp}_${act}.pdf`);
+        doc.save(`Constancia_Visita_${cleanEmp}_${actLimpia}.pdf`);
         mostrarToast('PDF Ejecutivo de Visita generado');
       } else if (window.__guardarVisitaEnRepo && empresaValida) {
         mostrarToast('Visita guardada y PDF cargado al Repositorio');
@@ -2598,7 +2599,6 @@
         mostrarToast('Visita guardada en historial local');
       }
     }
-
     // =========================================================================
     // CARGA DE FUEGO + PDF EJECUTIVO
     // =========================================================================
