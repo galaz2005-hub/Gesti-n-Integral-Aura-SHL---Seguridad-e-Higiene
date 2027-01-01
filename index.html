@@ -5089,9 +5089,10 @@ ${n.resumen}`
         m.classList.add('flex');
       }
     }
-  </script>
+</script>
 <script>
 async function autoGuardarPDFGeneradoEnRepo(doc, fileName, categoria, clienteFallback, tituloCustom) {
+  const prevSubiendo = Boolean(window.__subiendoDocs);
   try {
     if (!doc || typeof doc.output !== 'function' || typeof abrirDBDocs !== 'function') return;
     const pdfBlob = doc.output('blob');
@@ -5169,28 +5170,24 @@ async function autoGuardarPDFGeneradoEnRepo(doc, fileName, categoria, clienteFal
       delete registro.id;
     }
 
-    const prevSubiendo = Boolean(window.__subiendoDocs);
     window.__subiendoDocs = true;
-    try {
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_DOCS, 'readwrite');
-        const store = tx.objectStore(STORE_DOCS);
-        const req = registro.id !== undefined ? store.put(registro) : store.add(registro);
-        req.onerror = () => reject(req.error);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error || new Error('tx aborted'));
-      });
-    } finally {
-      setTimeout(() => { window.__subiendoDocs = prevSubiendo; }, 1200);
-    }
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_DOCS, 'readwrite');
+      const store = tx.objectStore(STORE_DOCS);
+      const req = registro.id !== undefined ? store.put(registro) : store.add(registro);
+      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('tx aborted'));
+    });
 
     if (typeof cargarDocumentosDesdeDB === 'function') {
       await cargarDocumentosDesdeDB();
     }
   } catch (err) {
-    window.__subiendoDocs = false;
     console.warn('No se pudo auto-archivar el PDF en Repositorio Docs:', err);
+  } finally {
+    window.__subiendoDocs = prevSubiendo;
   }
 }
 <script type="module">
@@ -5532,6 +5529,7 @@ async function autoGuardarPDFGeneradoEnRepo(doc, fileName, categoria, clienteFal
     window.__docsSnapshotActivo = true;
 
     onSnapshot(docsColRef, async (snapshot) => {
+      if (snapshot.metadata.hasPendingWrites) return;
       if (typeof abrirDBDocs !== "function" || typeof STORE_DOCS === "undefined") return;
       if (window.__bajandoDocs || window.__subiendoDocs) return;
       window.__bajandoDocs = true;
