@@ -2319,7 +2319,7 @@
       localStorage.setItem('hys_visitas', JSON.stringify(hist.slice(0, 20)));
       renderHistorialVisitas();
 
-      // Punto 1: habilitar carga al repositorio solo desde Guardar
+     // Punto 1: habilitar carga al repositorio solo desde Guardar
       window.__guardarVisitaEnRepo = true;
       try {
         generarPDFVisita(false);
@@ -2398,6 +2398,9 @@
     // PDF 1: CONSTANCIA DE VISITA EJECUTIVA (CON AUTO-CARGA AL REPOSITORIO)
     // =========================================================================
     function generarPDFVisita(descargar = true) {
+      const guardarEnRepo = Boolean(window.__guardarVisitaEnRepo);
+      window.__guardarVisitaEnRepo = false;
+
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF('p', 'mm', 'a4');
       const perf = getPerfil();
@@ -2580,7 +2583,7 @@
       const actLimpia = (document.getElementById('v-acta')?.value || act || '').trim();
 
       // Punto 2: solo archivar en Repositorio Docs cuando viene explícitamente de Guardar y hay empresa válida
-      if (window.__guardarVisitaEnRepo && empresaValida && actLimpia && typeof autoGuardarPDFGeneradoEnRepo === 'function') {
+      if (guardarEnRepo && empresaValida && actLimpia && typeof autoGuardarPDFGeneradoEnRepo === 'function') {
         autoGuardarPDFGeneradoEnRepo(
           doc,
           `Constancia_Visita_${cleanEmp}_${actLimpia}.pdf`,
@@ -2593,7 +2596,7 @@
       if (descargar) {
         doc.save(`Constancia_Visita_${cleanEmp}_${actLimpia}.pdf`);
         mostrarToast('PDF Ejecutivo de Visita generado');
-      } else if (window.__guardarVisitaEnRepo && empresaValida) {
+      } else if (guardarEnRepo && empresaValida) {
         mostrarToast('Visita guardada y PDF cargado al Repositorio');
       } else {
         mostrarToast('Visita guardada en historial local');
